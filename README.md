@@ -1,4 +1,3 @@
-
 # El perro salchicha y la brujita
 
 Proyecto final de Graficacion por Computadora (C y OpenGL/FreeGLUT).
@@ -9,7 +8,7 @@ una brujita lo persigue y le dispara con los ojos. Tiene 3 vidas y gana si llega
 ## Estado del proyecto
 
 - [x] Etapa 1: escenario base (camara, luces, camino con textura)
-- [ ] Etapa 2: perro salchicha, correr, carriles y salto
+- [x] Etapa 2: perro salchicha, correr, carriles y salto
 - [ ] Etapa 3: obstaculos, premios y vidas
 - [ ] Etapa 4: menu, pausa y HUD
 - [ ] Etapa 5: la brujita (rostro 3D con expresiones)
@@ -45,6 +44,10 @@ Windows (MinGW): ejecutar `compilar.bat` y luego `juego.exe`.
 
 | Tecla | Accion |
 |-------|--------|
+| Flecha izquierda o A | Carril a la izquierda |
+| Flecha derecha o D | Carril a la derecha |
+| Espacio, flecha arriba o W | Saltar |
+| R | Reiniciar al perro |
 | ESC o Q | Salir |
 
 ## Estructura del repositorio
@@ -54,7 +57,3 @@ Windows (MinGW): ejecutar `compilar.bat` y luego `juego.exe`.
 - `doc`: documento final en PDF y diagramas
 - `build`: scripts de compilacion
 - `README.md`: este archivo
-=======
-# GC_Proyecto_final
-proyecto final del videojuego de la brujita y el perrito
-
