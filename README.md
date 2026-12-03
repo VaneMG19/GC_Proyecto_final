@@ -1,3 +1,4 @@
+
 # El perro salchicha y la brujita
 
 Proyecto final de Graficacion por Computadora (C y OpenGL/FreeGLUT).
@@ -53,3 +54,7 @@ Windows (MinGW): ejecutar `compilar.bat` y luego `juego.exe`.
 - `doc`: documento final en PDF y diagramas
 - `build`: scripts de compilacion
 - `README.md`: este archivo
+=======
+# GC_Proyecto_final
+proyecto final del videojuego de la brujita y el perrito
+
