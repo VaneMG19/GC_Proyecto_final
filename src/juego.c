@@ -2,25 +2,25 @@
 	EL PERRO SALCHICHA Y LA BRUJITA
 	Proyecto final de Graficacion por Computadora (C y OpenGL/GLUT)
 
-		ETAPA 3: Obstaculos, premios, colisiones, puntos y vidas
+		ETAPA 4: Menu, pausa, victoria, derrota e indicadores con texto
 
 	Que se agrego en esta etapa:
-		- Lista enlazada de obstaculos (caja y piedra) con malloc.
-		- Lista enlazada de premios (pelotas) que giran.
-		- Colisiones por distancia: obstaculo = pierde 1 vida (si no se brinca),
-		  premio = suma puntos.
-		- 3 vidas; despues de un golpe el perro parpadea un momento (invulnerable).
-		- Meta al final de la pista: si llega gana, si pierde las 3 vidas pierde.
-		- Indicador de vidas y barra de avance dibujados con glOrtho.
-		- Puntos y vidas tambien en el titulo de la ventana.
+		- Pila de estados (arreglo con tope): MENU, JUGANDO, PAUSA, GANO y PERDIO.
+		  apilar_estado() entra a un estado y desapilar_estado() regresa al anterior.
+		- Menu de inicio, pausa con P, pantalla de victoria y de derrota.
+		- Texto en pantalla con glutBitmapCharacter (puntos, titulos e instrucciones).
+		- Se quito el texto del titulo de la ventana: ahora todo se ve en el juego.
 
-	Etapas anteriores: 1 ventana y luces, 2 perro salchicha y carriles.
+	Etapas anteriores: 1 ventana y luces, 2 perro y carriles, 3 obstaculos, pelotas y vidas.
 
 	Controles:
+		ENTER: Empezar a jugar (en el menu) o jugar otra vez.
 		Flecha izquierda / derecha (o A / D): Cambiar de carril.
 		Espacio o flecha arriba (o W): Saltar.
+		P: Pausa.
 		R: Reiniciar.
-		ESC o Q: Pa' salir del programa.
+		ESC: Regresar al menu (en el menu, salir).
+		Q: Pa' salir del programa.
 */
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,7 +65,6 @@ static float ang_oreja = 10.0f;
 
 static int vidas = VIDAS_INICIO;
 static int puntos = 0;
-static int estado = 0;           //0 = jugando, 1 = gano, 2 = perdio
 static int invulnerable = 0;     //cuadros que faltan para poder ser golpeado otra vez
 static float ang_premio = 0.0f;  //los premios giran
 static int ancho_ventana = 960;
@@ -87,6 +86,40 @@ typedef struct NodoObjeto
 
 static NodoObjeto *obstaculos = NULL;
 static NodoObjeto *premios = NULL;
+
+//Pila de estados del juego (un arreglo y un tope, como una pila de clase)
+#define ESTADO_MENU 0
+#define ESTADO_JUGANDO 1
+#define ESTADO_PAUSA 2
+#define ESTADO_GANO 3
+#define ESTADO_PERDIO 4
+#define MAX_PILA 8
+
+static int pila_estados[MAX_PILA];
+static int tope = -1;
+
+//Mete un estado a la pila
+void apilar_estado(int e)
+{
+	if (tope < MAX_PILA - 1)
+	{
+		tope++;
+		pila_estados[tope] = e;
+	}
+}
+
+//Saca el estado de arriba (el menu nunca se saca, siempre queda uno)
+void desapilar_estado(void)
+{
+	if (tope > 0)
+		tope--;
+}
+
+//Estado actual: el que esta hasta arriba
+int estado_actual(void)
+{
+	return pila_estados[tope];
+}
 
 //Poner el material de un objeto: color, brillo especular y dureza del brillo
 void poner_material(float r, float g, float b, float espec, float brillo)
@@ -598,20 +631,6 @@ void construir_nivel(void)
 	}
 }
 
-//Pone puntos y vidas en el titulo de la ventana
-void actualizar_titulo(void)
-{
-	char texto[120];
-	char *mensaje = "";
-
-	if (estado == 1) mensaje = "  | GANASTE! (R para jugar otra vez)";
-	if (estado == 2) mensaje = "  | PERDISTE (R para intentarlo otra vez)";
-
-	sprintf(texto, "El perro salchicha y la brujita  |  Vidas: %d  |  Puntos: %d%s",
-			vidas, puntos, mensaje);
-	glutSetWindowTitle(texto);
-}
-
 //---------------------------------------------------------------
 //Dibujo de obstaculos, premios y meta
 //---------------------------------------------------------------
@@ -719,9 +738,8 @@ void revisar_colisiones(void)
 			if (vidas <= 0)
 			{
 				vidas = 0;
-				estado = 2;
+				apilar_estado(ESTADO_PERDIO);
 			}
-			actualizar_titulo();
 		}
 	}
 
@@ -738,7 +756,6 @@ void revisar_colisiones(void)
 		{
 			n->activo = 0;
 			puntos += PUNTOS_PELOTA;
-			actualizar_titulo();
 		}
 	}
 }
@@ -758,8 +775,41 @@ void cuadro(float x, float y, float ancho, float alto)
 	glEnd();
 }
 
+//Escribe un texto con letras de mapa de bits, empezando en (x, y) de pantalla
+void escribir(float x, float y, void *fuente, char *texto)
+{
+	glRasterPos2f(x, y);
+	for (int i = 0; texto[i] != '\0'; i++)
+		glutBitmapCharacter(fuente, texto[i]);
+}
+
+//Escribe un texto centrado en la ventana
+void escribir_centrado(float y, void *fuente, char *texto)
+{
+	float ancho = (float)glutBitmapLength(fuente, (unsigned char *)texto);
+
+	escribir(ancho_ventana / 2.0f - ancho / 2.0f, y, fuente, texto);
+}
+
+//Panel oscuro con borde para los menus
+void panel(float ancho, float alto, float cy)
+{
+	float x = ancho_ventana / 2.0f - ancho / 2.0f;
+	float y = cy - alto / 2.0f;
+
+	glColor3f(0.95f, 0.75f, 0.10f);
+	cuadro(x - 4.0f, y - 4.0f, ancho + 8.0f, alto + 8.0f);
+	glColor3f(0.10f, 0.06f, 0.18f);
+	cuadro(x, y, ancho, alto);
+}
+
+//Indicadores (vidas, avance, puntos) y los menus segun el estado
 void dibujar_indicadores(void)
 {
+	char texto[60];
+	int e = estado_actual();
+	float cy = alto_ventana / 2.0f;
+
 	glDisable(GL_LIGHTING);
 	glDisable(GL_DEPTH_TEST);
 
@@ -771,41 +821,86 @@ void dibujar_indicadores(void)
 	glPushMatrix();
 	glLoadIdentity();
 
-	//Vidas: un cuadro rojo por vida (gris si ya se perdio)
-	for (int i = 0; i < VIDAS_INICIO; i++)
-	{
-		float x = 20.0f + i * 44.0f;
-		float y = alto_ventana - 52.0f;
+	//La pausa y las pantallas finales van mas arriba para dejar ver al perro
+	if (e != ESTADO_MENU)
+		cy = alto_ventana * 0.65f;
 
+	if (e != ESTADO_MENU)
+	{
+		//Vidas: un cuadro rojo por vida (gris si ya se perdio)
+		for (int i = 0; i < VIDAS_INICIO; i++)
+		{
+			float x = 20.0f + i * 44.0f;
+			float y = alto_ventana - 52.0f;
+
+			glColor3f(0.0f, 0.0f, 0.0f);
+			cuadro(x - 3.0f, y - 3.0f, 36.0f, 36.0f);
+			if (i < vidas)
+				glColor3f(0.90f, 0.10f, 0.20f);
+			else
+				glColor3f(0.35f, 0.35f, 0.35f);
+			cuadro(x, y, 30.0f, 30.0f);
+		}
+
+		//Barra de avance hacia la meta
+		float avance = perro_x / META;
+		if (avance > 1.0f) avance = 1.0f;
 		glColor3f(0.0f, 0.0f, 0.0f);
-		cuadro(x - 3.0f, y - 3.0f, 36.0f, 36.0f);
-		if (i < vidas)
-			glColor3f(0.90f, 0.10f, 0.20f);
+		cuadro(17.0f, alto_ventana - 82.0f, 306.0f, 16.0f);
+		glColor3f(0.25f, 0.25f, 0.25f);
+		cuadro(20.0f, alto_ventana - 80.0f, 300.0f, 12.0f);
+		glColor3f(0.95f, 0.75f, 0.10f);
+		cuadro(20.0f, alto_ventana - 80.0f, 300.0f * avance, 12.0f);
+
+		//Puntos
+		sprintf(texto, "Puntos: %d", puntos);
+		glColor3f(1.0f, 1.0f, 1.0f);
+		escribir(20.0f, alto_ventana - 110.0f, GLUT_BITMAP_HELVETICA_18, texto);
+	}
+
+	if (e == ESTADO_MENU)
+	{
+		panel(600.0f, 340.0f, cy);
+		glColor3f(0.95f, 0.75f, 0.10f);
+		escribir_centrado(cy + 120.0f, GLUT_BITMAP_TIMES_ROMAN_24, "EL PERRO SALCHICHA");
+		escribir_centrado(cy + 85.0f, GLUT_BITMAP_TIMES_ROMAN_24, "Y LA BRUJITA");
+		glColor3f(1.0f, 1.0f, 1.0f);
+		escribir_centrado(cy + 40.0f, GLUT_BITMAP_HELVETICA_18, "Corre, brinca las cajas y las piedras");
+		escribir_centrado(cy + 15.0f, GLUT_BITMAP_HELVETICA_18, "y recoge las pelotas. Tienes 3 vidas.");
+		escribir_centrado(cy - 25.0f, GLUT_BITMAP_HELVETICA_12, "Flechas o A / D: cambiar de carril");
+		escribir_centrado(cy - 45.0f, GLUT_BITMAP_HELVETICA_12, "Espacio o flecha arriba: saltar");
+		escribir_centrado(cy - 65.0f, GLUT_BITMAP_HELVETICA_12, "P: pausa   R: reiniciar   ESC: salir");
+		glColor3f(0.40f, 0.90f, 0.40f);
+		escribir_centrado(cy - 115.0f, GLUT_BITMAP_HELVETICA_18, "Presiona ENTER para jugar");
+	}
+	else if (e == ESTADO_PAUSA)
+	{
+		panel(360.0f, 180.0f, cy);
+		glColor3f(0.95f, 0.75f, 0.10f);
+		escribir_centrado(cy + 40.0f, GLUT_BITMAP_TIMES_ROMAN_24, "PAUSA");
+		glColor3f(1.0f, 1.0f, 1.0f);
+		escribir_centrado(cy, GLUT_BITMAP_HELVETICA_18, "P: continuar");
+		escribir_centrado(cy - 25.0f, GLUT_BITMAP_HELVETICA_18, "R: reiniciar");
+		escribir_centrado(cy - 50.0f, GLUT_BITMAP_HELVETICA_18, "ESC: menu");
+	}
+	else if (e == ESTADO_GANO || e == ESTADO_PERDIO)
+	{
+		panel(460.0f, 220.0f, cy);
+		if (e == ESTADO_GANO)
+		{
+			glColor3f(0.40f, 0.90f, 0.40f);
+			escribir_centrado(cy + 60.0f, GLUT_BITMAP_TIMES_ROMAN_24, "GANASTE! LLEGASTE A LA META");
+		}
 		else
-			glColor3f(0.35f, 0.35f, 0.35f);
-		cuadro(x, y, 30.0f, 30.0f);
-	}
-
-	//Barra de avance hacia la meta
-	float avance = perro_x / META;
-	if (avance > 1.0f) avance = 1.0f;
-	glColor3f(0.0f, 0.0f, 0.0f);
-	cuadro(17.0f, alto_ventana - 82.0f, 306.0f, 16.0f);
-	glColor3f(0.25f, 0.25f, 0.25f);
-	cuadro(20.0f, alto_ventana - 80.0f, 300.0f, 12.0f);
-	glColor3f(0.95f, 0.75f, 0.10f);
-	cuadro(20.0f, alto_ventana - 80.0f, 300.0f * avance, 12.0f);
-
-	//Aviso al terminar: verde si gano, rojo si perdio
-	if (estado == 1)
-	{
-		glColor3f(0.10f, 0.70f, 0.20f);
-		cuadro(ancho_ventana / 2.0f - 150.0f, alto_ventana / 2.0f - 20.0f, 300.0f, 40.0f);
-	}
-	else if (estado == 2)
-	{
-		glColor3f(0.80f, 0.10f, 0.15f);
-		cuadro(ancho_ventana / 2.0f - 150.0f, alto_ventana / 2.0f - 20.0f, 300.0f, 40.0f);
+		{
+			glColor3f(0.95f, 0.25f, 0.30f);
+			escribir_centrado(cy + 60.0f, GLUT_BITMAP_TIMES_ROMAN_24, "PERDISTE, TE ALCANZO LA BRUJITA");
+		}
+		glColor3f(1.0f, 1.0f, 1.0f);
+		sprintf(texto, "Puntos: %d", puntos);
+		escribir_centrado(cy + 15.0f, GLUT_BITMAP_HELVETICA_18, texto);
+		escribir_centrado(cy - 25.0f, GLUT_BITMAP_HELVETICA_18, "ENTER o R: jugar otra vez");
+		escribir_centrado(cy - 50.0f, GLUT_BITMAP_HELVETICA_18, "ESC: menu");
 	}
 
 	glPopMatrix();
@@ -879,10 +974,25 @@ void reiniciar(void)
 
 	vidas = VIDAS_INICIO;
 	puntos = 0;
-	estado = 0;
 	invulnerable = 0;
 	construir_nivel();
-	actualizar_titulo();
+}
+
+//Empieza una partida nueva: deja solo el menu en la pila y mete JUGANDO
+void reiniciar_juego(void)
+{
+	while (estado_actual() != ESTADO_MENU)
+		desapilar_estado();
+	reiniciar();
+	apilar_estado(ESTADO_JUGANDO);
+}
+
+//Regresa al menu
+void ir_al_menu(void)
+{
+	while (estado_actual() != ESTADO_MENU)
+		desapilar_estado();
+	reiniciar();
 }
 
 //Cambia de carril: dir = -1 (izquierda) o 1 (derecha)
@@ -963,7 +1073,7 @@ void timer(int valor)
 	ang_premio += 3.0f;
 	if (ang_premio >= 360.0f) ang_premio -= 360.0f;
 
-	if (estado == 0)
+	if (estado_actual() == ESTADO_JUGANDO)
 	{
 		actualizar_perro();
 		revisar_colisiones();
@@ -971,19 +1081,18 @@ void timer(int valor)
 		if (invulnerable > 0) invulnerable--;
 
 		if (perro_x >= META)
-		{
-			estado = 1;
-			actualizar_titulo();
-		}
+			apilar_estado(ESTADO_GANO);
 	}
 
 	glutPostRedisplay();
 	glutTimerFunc(MS_CUADRO, timer, 0);
 }
 
-//Flechas: cambiar de carril y saltar
+//Flechas: cambiar de carril y saltar (solo mientras se juega)
 void specialKeys(int key, int x, int y)
 {
+	if (estado_actual() != ESTADO_JUGANDO) return;
+
 	if (key == GLUT_KEY_RIGHT)
 		cambiar_carril(1);
 	else if (key == GLUT_KEY_LEFT)
@@ -994,29 +1103,48 @@ void specialKeys(int key, int x, int y)
 
 void normalKeys(unsigned char key, int x, int y)
 {
+	int e = estado_actual();
+
 	switch (key)
 	{
-		case 27: //escape
+		case 27: //escape: en el menu sale, en otro estado regresa al menu
+			if (e == ESTADO_MENU)
+				exit(0);
+			else
+				ir_al_menu();
+			break;
 		case 'q':
 		case 'Q':
 			exit(0);
 			break;
+		case 13: //enter
+			if (e == ESTADO_MENU || e == ESTADO_GANO || e == ESTADO_PERDIO)
+				reiniciar_juego();
+			break;
+		case 'p':
+		case 'P':
+			if (e == ESTADO_JUGANDO)
+				apilar_estado(ESTADO_PAUSA);
+			else if (e == ESTADO_PAUSA)
+				desapilar_estado();
+			break;
 		case ' ':
 		case 'w':
 		case 'W':
-			saltar();
+			if (e == ESTADO_JUGANDO) saltar();
 			break;
 		case 'a':
 		case 'A':
-			cambiar_carril(-1);
+			if (e == ESTADO_JUGANDO) cambiar_carril(-1);
 			break;
 		case 'd':
 		case 'D':
-			cambiar_carril(1);
+			if (e == ESTADO_JUGANDO) cambiar_carril(1);
 			break;
 		case 'r':
 		case 'R':
-			reiniciar();
+			if (e != ESTADO_MENU)
+				reiniciar_juego();
 			break;
 	}
 }
@@ -1060,7 +1188,7 @@ void init(void)
 	cargar_text_oscuro(32, 32);
 
 	construir_nivel();
-	actualizar_titulo();
+	apilar_estado(ESTADO_MENU);
 }
 
 int main(int argc, char **argv)
