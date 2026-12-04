@@ -2,15 +2,19 @@
 	EL PERRO SALCHICHA Y LA BRUJITA
 	Proyecto final de Graficacion por Computadora (C y OpenGL/GLUT)
 
-	ETAPA 2: El perro salchicha
+		ETAPA 3: Obstaculos, premios, colisiones, puntos y vidas
 
 	Que se agrego en esta etapa:
-		- Perro salchicha modelado con cubos y esferas, con modelado jerarquico
-		  (glPushMatrix / glPopMatrix): cuerpo, cabeza, hocico, orejas, cola y 4 patas.
-		- Textura de pelaje en el perro (glTexGen, como la tetera de clase).
-		- Animacion de correr con el timer (patas, orejas y cola).
-		- 3 carriles (flechas izquierda y derecha) y salto con gravedad (espacio o flecha arriba).
-		- La camara sigue al perro.
+		- Lista enlazada de obstaculos (caja y piedra) con malloc.
+		- Lista enlazada de premios (pelotas) que giran.
+		- Colisiones por distancia: obstaculo = pierde 1 vida (si no se brinca),
+		  premio = suma puntos.
+		- 3 vidas; despues de un golpe el perro parpadea un momento (invulnerable).
+		- Meta al final de la pista: si llega gana, si pierde las 3 vidas pierde.
+		- Indicador de vidas y barra de avance dibujados con glOrtho.
+		- Puntos y vidas tambien en el titulo de la ventana.
+
+	Etapas anteriores: 1 ventana y luces, 2 perro salchicha y carriles.
 
 	Controles:
 		Flecha izquierda / derecha (o A / D): Cambiar de carril.
@@ -18,6 +22,7 @@
 		R: Reiniciar.
 		ESC o Q: Pa' salir del programa.
 */
+#include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <GL/glut.h>
@@ -53,6 +58,35 @@ static float dir_pata = 1.0f;
 static float ang_cola = 0.0f;
 static float dir_cola = 1.0f;
 static float ang_oreja = 10.0f;
+
+//Juego
+#define META 200.0f          //el perro gana al llegar a esta x
+#define VIDAS_INICIO 3
+
+static int vidas = VIDAS_INICIO;
+static int puntos = 0;
+static int estado = 0;           //0 = jugando, 1 = gano, 2 = perdio
+static int invulnerable = 0;     //cuadros que faltan para poder ser golpeado otra vez
+static float ang_premio = 0.0f;  //los premios giran
+static int ancho_ventana = 960;
+static int alto_ventana = 640;
+
+//Puntos que da cada pelota
+#define PUNTOS_PELOTA 20
+
+//Lista enlazada de objetos de la pista (se usa para obstaculos y para premios)
+typedef struct NodoObjeto
+{
+	int tipo;
+	float x;
+	float y;
+	float z;
+	int activo;                 //los premios se desactivan al recogerlos
+	struct NodoObjeto *sig;
+} NodoObjeto;
+
+static NodoObjeto *obstaculos = NULL;
+static NodoObjeto *premios = NULL;
 
 //Poner el material de un objeto: color, brillo especular y dureza del brillo
 void poner_material(float r, float g, float b, float espec, float brillo)
@@ -494,6 +528,295 @@ void dibujar_perro(void)
 	glPopMatrix();
 }
 
+//---------------------------------------------------------------
+//Lista enlazada de objetos (obstaculos y premios)
+//---------------------------------------------------------------
+
+//Crea un nodo nuevo con malloc
+NodoObjeto *crear_nodo(int tipo, float x, float y, float z)
+{
+	NodoObjeto *n = (NodoObjeto *)malloc(sizeof(NodoObjeto));
+
+	n->tipo = tipo;
+	n->x = x;
+	n->y = y;
+	n->z = z;
+	n->activo = 1;
+	n->sig = NULL;
+	return n;
+}
+
+//Agrega un nodo al inicio de la lista (igual que conectar() del grafo)
+void agregar_objeto(NodoObjeto **lista, int tipo, float x, float y, float z)
+{
+	NodoObjeto *n = crear_nodo(tipo, x, y, z);
+
+	n->sig = *lista;
+	*lista = n;
+}
+
+//Libera todos los nodos de una lista
+void liberar_lista(NodoObjeto **lista)
+{
+	NodoObjeto *actual = *lista;
+
+	while (actual != NULL)
+	{
+		NodoObjeto *siguiente = actual->sig;
+		free(actual);
+		actual = siguiente;
+	}
+	*lista = NULL;
+}
+
+//Pone los obstaculos y premios a lo largo de la pista con un patron fijo
+//(cada 9 unidades hay un obstaculo y entre ellos un premio)
+void construir_nivel(void)
+{
+	liberar_lista(&obstaculos);
+	liberar_lista(&premios);
+
+	for (int i = 0; 18.0f + i * 9.0f < META - 10.0f; i++)
+	{
+		float x = 18.0f + i * 9.0f;
+		int c = (i * 7 + i / 3) % 3 - 1;          //carril -1, 0 o 1
+		int c2 = (c + 2) % 3 - 1;                 //otro carril distinto
+
+		//Obstaculo principal
+		agregar_objeto(&obstaculos, i % 2, x, 0.0f, c * ANCHO_CARRIL);
+
+		//Cada 4 obstaculos hay uno mas en otro carril (siempre queda un carril libre)
+		if (i % 4 == 3)
+			agregar_objeto(&obstaculos, (i + 1) % 2, x, 0.0f, c2 * ANCHO_CARRIL);
+
+		//Premio en el suelo, entre dos obstaculos
+		agregar_objeto(&premios, 0, x + 4.5f, 0.7f, ((i * 5) % 3 - 1) * ANCHO_CARRIL);
+
+		//Cada 3 obstaculos un premio en el aire sobre el obstaculo (hay que brincar)
+		if (i % 3 == 2)
+			agregar_objeto(&premios, 0, x, 2.0f, c * ANCHO_CARRIL);
+	}
+}
+
+//Pone puntos y vidas en el titulo de la ventana
+void actualizar_titulo(void)
+{
+	char texto[120];
+	char *mensaje = "";
+
+	if (estado == 1) mensaje = "  | GANASTE! (R para jugar otra vez)";
+	if (estado == 2) mensaje = "  | PERDISTE (R para intentarlo otra vez)";
+
+	sprintf(texto, "El perro salchicha y la brujita  |  Vidas: %d  |  Puntos: %d%s",
+			vidas, puntos, mensaje);
+	glutSetWindowTitle(texto);
+}
+
+//---------------------------------------------------------------
+//Dibujo de obstaculos, premios y meta
+//---------------------------------------------------------------
+
+void dibujar_obstaculos(void)
+{
+	NodoObjeto *n;
+
+	for (n = obstaculos; n != NULL; n = n->sig)
+	{
+		//Solo los que estan cerca de la camara
+		if (n->x < perro_x - 8.0f || n->x > perro_x + 70.0f) continue;
+
+		glPushMatrix();
+			glTranslatef(n->x, 0.0f, n->z);
+
+			if (n->tipo == 0)            //caja de madera
+			{
+				poner_material(0.60f, 0.40f, 0.18f, 0.05f, 5.0f);
+				glTranslatef(0.0f, 0.35f, 0.0f);
+				caja(0.8f, 0.7f, 0.8f);
+				poner_material(0.35f, 0.22f, 0.10f, 0.05f, 5.0f);
+				caja(0.84f, 0.1f, 0.84f);
+			}
+			else                         //piedra
+			{
+				poner_material(0.50f, 0.50f, 0.55f, 0.20f, 10.0f);
+				glTranslatef(0.0f, 0.35f, 0.0f);
+				glScalef(0.55f, 0.35f, 0.55f);
+				glutSolidSphere(1.0, 14, 14);
+			}
+		glPopMatrix();
+	}
+}
+
+void dibujar_premios(void)
+{
+	NodoObjeto *n;
+
+	for (n = premios; n != NULL; n = n->sig)
+	{
+		if (!n->activo) continue;
+		if (n->x < perro_x - 8.0f || n->x > perro_x + 70.0f) continue;
+
+		glPushMatrix();
+			glTranslatef(n->x, n->y, n->z);
+			glRotatef(ang_premio, 0.0f, 1.0f, 0.0f);
+
+			//Pelota roja con una franja blanca
+			poner_material(0.90f, 0.15f, 0.15f, 0.60f, 40.0f);
+			glutSolidSphere(0.24, 14, 14);
+			poner_material(1.00f, 1.00f, 1.00f, 0.30f, 20.0f);
+			caja(0.5f, 0.04f, 0.04f);
+		glPopMatrix();
+	}
+}
+
+//Meta: dos postes con una barra arriba y un tapete blanco y rojo
+void dibujar_meta(void)
+{
+	poner_material(0.95f, 0.95f, 0.95f, 0.10f, 10.0f);
+	for (int lado = -1; lado <= 1; lado += 2)
+	{
+		glPushMatrix();
+			glTranslatef(META, 1.6f, lado * 3.5f);
+			glScalef(0.3f, 3.2f, 0.3f);
+			glutSolidCube(1.0);
+		glPopMatrix();
+	}
+	poner_material(0.85f, 0.10f, 0.15f, 0.10f, 10.0f);
+	glPushMatrix();
+		glTranslatef(META, 3.2f, 0.0f);
+		glScalef(0.3f, 0.5f, 7.3f);
+		glutSolidCube(1.0);
+	glPopMatrix();
+
+	//Franja de meta sobre el camino
+	poner_material(1.0f, 1.0f, 1.0f, 0.10f, 10.0f);
+	glPushMatrix();
+		glTranslatef(META, 0.02f, 0.0f);
+		glScalef(0.6f, 0.04f, 6.8f);
+		glutSolidCube(1.0);
+	glPopMatrix();
+}
+
+//---------------------------------------------------------------
+//Colisiones
+//---------------------------------------------------------------
+
+//Revisa si el perro choca con un obstaculo o recoge un premio
+void revisar_colisiones(void)
+{
+	NodoObjeto *n;
+
+	//Obstaculos: hay choque si estan cerca en x y z y el perro no esta arriba
+	for (n = obstaculos; n != NULL; n = n->sig)
+	{
+		float dx = fabsf(n->x - perro_x);
+		float dz = fabsf(n->z - perro_z);
+
+		if (dx < 1.1f && dz < 0.6f && perro_y < 0.7f && invulnerable == 0)
+		{
+			vidas--;
+			invulnerable = 90;       //1.5 segundos sin poder ser golpeado
+			if (vidas <= 0)
+			{
+				vidas = 0;
+				estado = 2;
+			}
+			actualizar_titulo();
+		}
+	}
+
+	//Premios: se recogen si estan cerca del cuerpo del perro
+	for (n = premios; n != NULL; n = n->sig)
+	{
+		if (!n->activo) continue;
+
+		float dx = fabsf(n->x - perro_x);
+		float dy = fabsf(n->y - (perro_y + 0.7f));
+		float dz = fabsf(n->z - perro_z);
+
+		if (dx < 1.0f && dy < 1.1f && dz < 0.7f)
+		{
+			n->activo = 0;
+			puntos += PUNTOS_PELOTA;
+			actualizar_titulo();
+		}
+	}
+}
+
+//---------------------------------------------------------------
+//Indicadores en pantalla (proyeccion ortogonal, como glOrtho de clase)
+//---------------------------------------------------------------
+
+//Dibuja un cuadrado de color en coordenadas de pantalla (pixeles)
+void cuadro(float x, float y, float ancho, float alto)
+{
+	glBegin(GL_QUADS);
+		glVertex2f(x, y);
+		glVertex2f(x + ancho, y);
+		glVertex2f(x + ancho, y + alto);
+		glVertex2f(x, y + alto);
+	glEnd();
+}
+
+void dibujar_indicadores(void)
+{
+	glDisable(GL_LIGHTING);
+	glDisable(GL_DEPTH_TEST);
+
+	glMatrixMode(GL_PROJECTION);
+	glPushMatrix();
+	glLoadIdentity();
+	glOrtho(0.0, ancho_ventana, 0.0, alto_ventana, -1.0, 1.0);
+	glMatrixMode(GL_MODELVIEW);
+	glPushMatrix();
+	glLoadIdentity();
+
+	//Vidas: un cuadro rojo por vida (gris si ya se perdio)
+	for (int i = 0; i < VIDAS_INICIO; i++)
+	{
+		float x = 20.0f + i * 44.0f;
+		float y = alto_ventana - 52.0f;
+
+		glColor3f(0.0f, 0.0f, 0.0f);
+		cuadro(x - 3.0f, y - 3.0f, 36.0f, 36.0f);
+		if (i < vidas)
+			glColor3f(0.90f, 0.10f, 0.20f);
+		else
+			glColor3f(0.35f, 0.35f, 0.35f);
+		cuadro(x, y, 30.0f, 30.0f);
+	}
+
+	//Barra de avance hacia la meta
+	float avance = perro_x / META;
+	if (avance > 1.0f) avance = 1.0f;
+	glColor3f(0.0f, 0.0f, 0.0f);
+	cuadro(17.0f, alto_ventana - 82.0f, 306.0f, 16.0f);
+	glColor3f(0.25f, 0.25f, 0.25f);
+	cuadro(20.0f, alto_ventana - 80.0f, 300.0f, 12.0f);
+	glColor3f(0.95f, 0.75f, 0.10f);
+	cuadro(20.0f, alto_ventana - 80.0f, 300.0f * avance, 12.0f);
+
+	//Aviso al terminar: verde si gano, rojo si perdio
+	if (estado == 1)
+	{
+		glColor3f(0.10f, 0.70f, 0.20f);
+		cuadro(ancho_ventana / 2.0f - 150.0f, alto_ventana / 2.0f - 20.0f, 300.0f, 40.0f);
+	}
+	else if (estado == 2)
+	{
+		glColor3f(0.80f, 0.10f, 0.15f);
+		cuadro(ancho_ventana / 2.0f - 150.0f, alto_ventana / 2.0f - 20.0f, 300.0f, 40.0f);
+	}
+
+	glPopMatrix();
+	glMatrixMode(GL_PROJECTION);
+	glPopMatrix();
+	glMatrixMode(GL_MODELVIEW);
+
+	glEnable(GL_DEPTH_TEST);
+	glEnable(GL_LIGHTING);
+}
+
 void display(void)
 {
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -514,8 +837,15 @@ void display(void)
 	glLightfv(GL_LIGHT1, GL_SPOT_DIRECTION, luz1_dir);
 
 	dibujar_escenario();
+	dibujar_meta();
+	dibujar_obstaculos();
+	dibujar_premios();
 
-	dibujar_perro();
+	//Despues de un golpe el perro parpadea
+	if (invulnerable == 0 || (invulnerable / 6) % 2 == 0)
+		dibujar_perro();
+
+	dibujar_indicadores();
 
 	glutSwapBuffers();
 }
@@ -524,6 +854,8 @@ void reshape(int width, int height)
 {
 	if (height == 0) height = 1;
 	glViewport(0, 0, width, height);
+	ancho_ventana = width;
+	alto_ventana = height;
 
 	glMatrixMode(GL_PROJECTION);
 	glLoadIdentity();
@@ -544,6 +876,13 @@ void reiniciar(void)
 	perro_yaw = 0.0f;
 	carril = 0;
 	en_suelo = 1;
+
+	vidas = VIDAS_INICIO;
+	puntos = 0;
+	estado = 0;
+	invulnerable = 0;
+	construir_nivel();
+	actualizar_titulo();
 }
 
 //Cambia de carril: dir = -1 (izquierda) o 1 (derecha)
@@ -621,7 +960,22 @@ void actualizar_perro(void)
 //Se ejecuta cada 16 ms
 void timer(int valor)
 {
-	actualizar_perro();
+	ang_premio += 3.0f;
+	if (ang_premio >= 360.0f) ang_premio -= 360.0f;
+
+	if (estado == 0)
+	{
+		actualizar_perro();
+		revisar_colisiones();
+
+		if (invulnerable > 0) invulnerable--;
+
+		if (perro_x >= META)
+		{
+			estado = 1;
+			actualizar_titulo();
+		}
+	}
 
 	glutPostRedisplay();
 	glutTimerFunc(MS_CUADRO, timer, 0);
@@ -704,6 +1058,9 @@ void init(void)
 	cargar_text_pasto(64, 64);
 	cargar_text_pelaje(32, 32);
 	cargar_text_oscuro(32, 32);
+
+	construir_nivel();
+	actualizar_titulo();
 }
 
 int main(int argc, char **argv)
