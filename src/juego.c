@@ -2,16 +2,19 @@
 	EL PERRO SALCHICHA Y LA BRUJITA
 	Proyecto final de Graficacion por Computadora (C y OpenGL/GLUT)
 
-		ETAPA 4: Menu, pausa, victoria, derrota e indicadores con texto
+		ETAPA 5: La brujita (el rostro 3D de yo_cara8.c)
 
 	Que se agrego en esta etapa:
-		- Pila de estados (arreglo con tope): MENU, JUGANDO, PAUSA, GANO y PERDIO.
-		  apilar_estado() entra a un estado y desapilar_estado() regresa al anterior.
-		- Menu de inicio, pausa con P, pantalla de victoria y de derrota.
-		- Texto en pantalla con glutBitmapCharacter (puntos, titulos e instrucciones).
-		- Se quito el texto del titulo de la ventana: ahora todo se ve en el juego.
+		- rostro.h: el rostro de la brujita tal cual de yo_cara8.c (grafo de nodos,
+		  triangulos, texturas por partes y las 4 expresiones). No se modifico.
+		- La brujita flota adelante del perro, mirando hacia el, y lo acompana
+		  durante toda la pista (sube y baja suave).
+		- Su expresion cambia con el juego: enojada al perseguir, feliz cuando
+		  golpea al perro, triste cuando el perro recoge una pelota o gana.
+		- Luz propia para el rostro (LIGHT2), como la luz de yo_cara8.c.
 
-	Etapas anteriores: 1 ventana y luces, 2 perro y carriles, 3 obstaculos, pelotas y vidas.
+	Etapas anteriores: 1 ventana y luces, 2 perro y carriles, 3 obstaculos, pelotas
+	y vidas, 4 menu, pausa y pila de estados.
 
 	Controles:
 		ENTER: Empezar a jugar (en el menu) o jugar otra vez.
@@ -26,6 +29,9 @@
 #include <stdlib.h>
 #include <math.h>
 #include <GL/glut.h>
+
+//El rostro de la brujita (codigo de yo_cara8.c)
+#include "rostro.h"
 
 //Para el timer: 16 ms entre cuadros son aprox. 60 cuadros por segundo
 #define MS_CUADRO 16
@@ -116,10 +122,20 @@ void desapilar_estado(void)
 }
 
 //Estado actual: el que esta hasta arriba
-int estado_actual(void)
+int estado_juego(void)
 {
 	return pila_estados[tope];
 }
+
+//La brujita
+#define TITULO "El perro salchicha y la brujita"
+#define BRUJA_DIST 24.0f        //que tan adelante del perro flota
+#define BRUJA_Y 4.6f            //altura del centro del rostro
+#define BRUJA_ESCALA 3.4f       //el rostro mide como 1.3 unidades, se agranda
+
+static int expr_actual = -1;    //expresion que se esta mostrando
+static int expr_temporal = 0;   //cuadros que faltan de una expresion de reaccion
+static int expr_reaccion = 0;   //cual es esa expresion de reaccion
 
 //Poner el material de un objeto: color, brillo especular y dureza del brillo
 void poner_material(float r, float g, float b, float espec, float brillo)
@@ -735,6 +751,8 @@ void revisar_colisiones(void)
 		{
 			vidas--;
 			invulnerable = 90;       //1.5 segundos sin poder ser golpeado
+			expr_reaccion = 1;       //la brujita se rie (Feliz)
+			expr_temporal = 90;
 			if (vidas <= 0)
 			{
 				vidas = 0;
@@ -756,6 +774,8 @@ void revisar_colisiones(void)
 		{
 			n->activo = 0;
 			puntos += PUNTOS_PELOTA;
+			expr_reaccion = 3;       //la brujita se pone triste
+			expr_temporal = 45;
 		}
 	}
 }
@@ -807,7 +827,7 @@ void panel(float ancho, float alto, float cy)
 void dibujar_indicadores(void)
 {
 	char texto[60];
-	int e = estado_actual();
+	int e = estado_juego();
 	float cy = alto_ventana / 2.0f;
 
 	glDisable(GL_LIGHTING);
@@ -894,7 +914,7 @@ void dibujar_indicadores(void)
 		else
 		{
 			glColor3f(0.95f, 0.25f, 0.30f);
-			escribir_centrado(cy + 60.0f, GLUT_BITMAP_TIMES_ROMAN_24, "PERDISTE, TE ALCANZO LA BRUJITA");
+			escribir_centrado(cy + 60.0f, GLUT_BITMAP_TIMES_ROMAN_24, "PERDISTE, LA BRUJITA GANO");
 		}
 		glColor3f(1.0f, 1.0f, 1.0f);
 		sprintf(texto, "Puntos: %d", puntos);
@@ -910,6 +930,65 @@ void dibujar_indicadores(void)
 
 	glEnable(GL_DEPTH_TEST);
 	glEnable(GL_LIGHTING);
+}
+
+//---------------------------------------------------------------
+//La brujita
+//---------------------------------------------------------------
+
+//Elige la expresion segun el estado del juego y la cambia solo si es distinta
+void actualizar_expresion(void)
+{
+	int e = estado_juego();
+	int deseada = 2;                    //jugando: enojada
+
+	if (e == ESTADO_MENU || e == ESTADO_PAUSA)
+		deseada = 0;                    //serio
+	else if (e == ESTADO_GANO)
+		deseada = 3;                    //el perro gano: triste
+	else if (e == ESTADO_PERDIO)
+		deseada = 1;                    //el perro perdio: feliz
+	else if (expr_temporal > 0)
+		deseada = expr_reaccion;        //reaccion a un golpe o a una pelota
+
+	if (expr_temporal > 0)
+		expr_temporal--;
+
+	if (deseada != expr_actual)
+	{
+		aplicar_expresion(deseada);     //de rostro.h (cambia los nodos del grafo)
+		glutSetWindowTitle(TITULO);     //aplicar_expresion cambia el titulo, se regresa
+		expr_actual = deseada;
+	}
+}
+
+//Dibuja el rostro flotando adelante del perro, mirando hacia el
+void dibujar_brujita(void)
+{
+	GLfloat luz2_pos[] = {perro_x + BRUJA_DIST - 7.0f, BRUJA_Y + 3.0f, 0.0f, 1.0f};
+	GLfloat mat_esp[] = {0.3f, 0.3f, 0.3f, 1.0f};
+	GLfloat mat_bri[] = {30.0f};
+	float flota = 0.25f * sinf(ang_premio * 0.01745f);
+
+	//Luz solo para el rostro, en frente de el (como la luz de yo_cara8.c)
+	glLightfv(GL_LIGHT2, GL_POSITION, luz2_pos);
+	glEnable(GL_LIGHT2);
+
+	//El rostro usa glColor como color del material (como en yo_cara8.c)
+	glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
+	glEnable(GL_COLOR_MATERIAL);
+	glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, mat_esp);
+	glMaterialfv(GL_FRONT_AND_BACK, GL_SHININESS, mat_bri);
+
+	glPushMatrix();
+		glTranslatef(perro_x + BRUJA_DIST, BRUJA_Y + flota, perro_z * 0.5f);
+		glRotatef(-90.0f, 0.0f, 1.0f, 0.0f);      //el frente del rostro (+z) mira hacia -x
+		glScalef(BRUJA_ESCALA, BRUJA_ESCALA, BRUJA_ESCALA);
+		dibujar_rostro();                         //de rostro.h
+	glPopMatrix();
+
+	glDisable(GL_COLOR_MATERIAL);
+	glDisable(GL_LIGHT2);
 }
 
 void display(void)
@@ -935,6 +1014,7 @@ void display(void)
 	dibujar_meta();
 	dibujar_obstaculos();
 	dibujar_premios();
+	dibujar_brujita();
 
 	//Despues de un golpe el perro parpadea
 	if (invulnerable == 0 || (invulnerable / 6) % 2 == 0)
@@ -975,13 +1055,14 @@ void reiniciar(void)
 	vidas = VIDAS_INICIO;
 	puntos = 0;
 	invulnerable = 0;
+	expr_temporal = 0;
 	construir_nivel();
 }
 
 //Empieza una partida nueva: deja solo el menu en la pila y mete JUGANDO
 void reiniciar_juego(void)
 {
-	while (estado_actual() != ESTADO_MENU)
+	while (estado_juego() != ESTADO_MENU)
 		desapilar_estado();
 	reiniciar();
 	apilar_estado(ESTADO_JUGANDO);
@@ -990,7 +1071,7 @@ void reiniciar_juego(void)
 //Regresa al menu
 void ir_al_menu(void)
 {
-	while (estado_actual() != ESTADO_MENU)
+	while (estado_juego() != ESTADO_MENU)
 		desapilar_estado();
 	reiniciar();
 }
@@ -1073,7 +1154,9 @@ void timer(int valor)
 	ang_premio += 3.0f;
 	if (ang_premio >= 360.0f) ang_premio -= 360.0f;
 
-	if (estado_actual() == ESTADO_JUGANDO)
+	actualizar_expresion();
+
+	if (estado_juego() == ESTADO_JUGANDO)
 	{
 		actualizar_perro();
 		revisar_colisiones();
@@ -1091,7 +1174,7 @@ void timer(int valor)
 //Flechas: cambiar de carril y saltar (solo mientras se juega)
 void specialKeys(int key, int x, int y)
 {
-	if (estado_actual() != ESTADO_JUGANDO) return;
+	if (estado_juego() != ESTADO_JUGANDO) return;
 
 	if (key == GLUT_KEY_RIGHT)
 		cambiar_carril(1);
@@ -1103,7 +1186,7 @@ void specialKeys(int key, int x, int y)
 
 void normalKeys(unsigned char key, int x, int y)
 {
-	int e = estado_actual();
+	int e = estado_juego();
 
 	switch (key)
 	{
@@ -1187,8 +1270,22 @@ void init(void)
 	cargar_text_pelaje(32, 32);
 	cargar_text_oscuro(32, 32);
 
+	//Rostro de la brujita (funciones de rostro.h)
+	construir_grafo();
+	cargarExpresiones();
+	crear_texturas();
+
+	//Luz 2: solo para el rostro (se prende en dibujar_brujita)
+	GLfloat luz2_amb[] = {0.30f, 0.30f, 0.30f, 1.0f};
+	GLfloat luz2_dif[] = {1.00f, 1.00f, 1.00f, 1.0f};
+	GLfloat luz2_esp[] = {0.60f, 0.60f, 0.60f, 1.0f};
+	glLightfv(GL_LIGHT2, GL_AMBIENT, luz2_amb);
+	glLightfv(GL_LIGHT2, GL_DIFFUSE, luz2_dif);
+	glLightfv(GL_LIGHT2, GL_SPECULAR, luz2_esp);
+
 	construir_nivel();
 	apilar_estado(ESTADO_MENU);
+	actualizar_expresion();
 }
 
 int main(int argc, char **argv)
@@ -1197,7 +1294,7 @@ int main(int argc, char **argv)
 	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH);
 	glutInitWindowSize(960, 640);
 	glutInitWindowPosition(100, 60);
-	glutCreateWindow("El perro salchicha y la brujita");
+	glutCreateWindow(TITULO);
 
 	init();
 
