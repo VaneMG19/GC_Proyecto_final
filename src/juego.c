@@ -2,24 +2,26 @@
 	EL PERRO SALCHICHA Y LA BRUJITA
 	Proyecto final de Graficacion por Computadora (C y OpenGL/GLUT)
 
-		ETAPA 5: La brujita (el rostro 3D de yo_cara8.c)
+		ETAPA 6: Disparos de la brujita y ataque del perro
 
 	Que se agrego en esta etapa:
-		- rostro.h: el rostro de la brujita tal cual de yo_cara8.c (grafo de nodos,
-		  triangulos, texturas por partes y las 4 expresiones). No se modifico.
-		- La brujita flota adelante del perro, mirando hacia el, y lo acompana
-		  durante toda la pista (sube y baja suave).
-		- Su expresion cambia con el juego: enojada al perseguir, feliz cuando
-		  golpea al perro, triste cuando el perro recoge una pelota o gana.
-		- Luz propia para el rostro (LIGHT2), como la luz de yo_cara8.c.
+		- Lista enlazada de proyectiles (la usan la brujita y el perro).
+		- La brujita dispara bolas verdes desde sus ojos, una cada 1.5 segundos,
+		  apuntando al carril donde va el perro. Se esquivan cambiando de carril
+		  o brincando. Si pegan, el perro pierde una vida (igual que un obstaculo).
+		- Ataque del perro: las pelotas que recoge se guardan como municion y con
+		  F las lanza hacia la brujita. Con 3 aciertos la brujita se aturde unos
+		  segundos (no dispara, se tambalea) y el perro gana 100 puntos.
+		- Indicadores: pelotas guardadas y aciertos a la brujita.
 
 	Etapas anteriores: 1 ventana y luces, 2 perro y carriles, 3 obstaculos, pelotas
-	y vidas, 4 menu, pausa y pila de estados.
+	y vidas, 4 menu, pausa y pila de estados, 5 la brujita (rostro.h).
 
 	Controles:
 		ENTER: Empezar a jugar (en el menu) o jugar otra vez.
 		Flecha izquierda / derecha (o A / D): Cambiar de carril.
 		Espacio o flecha arriba (o W): Saltar.
+		F: Lanzar una pelota a la brujita (usa las pelotas recogidas).
 		P: Pausa.
 		R: Reiniciar.
 		ESC: Regresar al menu (en el menu, salir).
@@ -136,6 +138,32 @@ int estado_juego(void)
 static int expr_actual = -1;    //expresion que se esta mostrando
 static int expr_temporal = 0;   //cuadros que faltan de una expresion de reaccion
 static int expr_reaccion = 0;   //cual es esa expresion de reaccion
+
+//Combate
+#define VEL_PROY_BRUJA 14.0f        //velocidad de las bolas de la brujita
+#define VEL_PELOTA 26.0f            //velocidad de la pelota que lanza el perro
+#define BRUJA_INTERVALO 90          //cuadros entre disparos (1.5 segundos)
+#define GOLPES_PARA_ATURDIR 3
+#define ATURDIDA_CUADROS 240        //4 segundos aturdida
+#define MAX_MUNICION 9
+
+static int municion = 1;            //pelotas guardadas para lanzar
+static int golpes_bruja = 0;        //aciertos a la brujita
+static int aturdida = 0;            //cuadros que le faltan de estar aturdida
+static int sacudida = 0;            //cuadros de sacudida despues de un golpe
+static int cuenta_disparo = BRUJA_INTERVALO;
+static int ojo_turno = 0;           //de cual ojo sale el siguiente disparo
+
+//Lista enlazada de proyectiles
+typedef struct NodoProyectil
+{
+	float x, y, z;
+	float vx, vy, vz;
+	int dueno;                      //0 = brujita, 1 = perro
+	struct NodoProyectil *sig;
+} NodoProyectil;
+
+static NodoProyectil *proyectiles = NULL;
 
 //Poner el material de un objeto: color, brillo especular y dureza del brillo
 void poner_material(float r, float g, float b, float espec, float brillo)
@@ -577,9 +605,7 @@ void dibujar_perro(void)
 	glPopMatrix();
 }
 
-//---------------------------------------------------------------
-//Lista enlazada de objetos (obstaculos y premios)
-//---------------------------------------------------------------
+//Lista enlazada de objetos obstaculos 
 
 //Crea un nodo nuevo con malloc
 NodoObjeto *crear_nodo(int tipo, float x, float y, float z)
@@ -647,10 +673,7 @@ void construir_nivel(void)
 	}
 }
 
-//---------------------------------------------------------------
 //Dibujo de obstaculos, premios y meta
-//---------------------------------------------------------------
-
 void dibujar_obstaculos(void)
 {
 	NodoObjeto *n;
@@ -732,9 +755,217 @@ void dibujar_meta(void)
 	glPopMatrix();
 }
 
-//---------------------------------------------------------------
+//Combate: disparos de la brujita y pelotas del perro
+
+//Donde esta el centro del rostro de la brujita en el mundo
+void posicion_brujita(float *x, float *y, float *z)
+{
+	*x = perro_x + BRUJA_DIST;
+	*y = BRUJA_Y + 0.25f * sinf(ang_premio * 0.01745f);
+	*z = perro_z * 0.5f;
+}
+
+//El perro recibe un golpe: pierde una vida y parpadea
+void golpear_perro(void)
+{
+	vidas--;
+	invulnerable = 90;       //1.5 segundos sin poder ser golpeado
+	expr_reaccion = 1;       //la brujita se rie (Feliz)
+	expr_temporal = 90;
+	if (vidas <= 0)
+	{
+		vidas = 0;
+		apilar_estado(ESTADO_PERDIO);
+	}
+}
+
+//Agrega un proyectil al inicio de la lista
+void agregar_proyectil(int dueno, float x, float y, float z, float vx, float vy, float vz)
+{
+	NodoProyectil *n = (NodoProyectil *)malloc(sizeof(NodoProyectil));
+
+	n->x = x;
+	n->y = y;
+	n->z = z;
+	n->vx = vx;
+	n->vy = vy;
+	n->vz = vz;
+	n->dueno = dueno;
+	n->sig = proyectiles;
+	proyectiles = n;
+}
+
+//Libera todos los proyectiles
+void liberar_proyectiles(void)
+{
+	NodoProyectil *actual = proyectiles;
+
+	while (actual != NULL)
+	{
+		NodoProyectil *siguiente = actual->sig;
+		free(actual);
+		actual = siguiente;
+	}
+	proyectiles = NULL;
+}
+
+//La brujita dispara desde uno de sus ojos hacia donde va a estar el perro
+void disparar_bruja(void)
+{
+	float wx, wy, wz;
+	float ox, oy, oz;
+
+	posicion_brujita(&wx, &wy, &wz);
+
+	//Posicion del ojo en el mundo (el rostro esta girado y escalado)
+	ox = wx - 0.4f;
+	oy = wy + 0.44f;
+	oz = wz + (ojo_turno ? 0.95f : -0.95f);
+	ojo_turno = !ojo_turno;
+
+	//Tiempo que tarda en llegar: el perro viene hacia la bola, por eso se suman las velocidades
+	float t = (ox - perro_x) / (VEL_PROY_BRUJA + velocidad);
+	float tx = perro_x + velocidad * t;     //donde va a estar el perro
+	float ty = 0.7f;                        //altura del cuerpo del perro
+	float tz = perro_z;
+
+	agregar_proyectil(0, ox, oy, oz, (tx - ox) / t, (ty - oy) / t, (tz - oz) / t);
+}
+
+//El perro lanza una pelota hacia la brujita
+void lanzar_pelota(void)
+{
+	float wx, wy, wz;
+
+	if (municion <= 0) return;
+	municion--;
+
+	posicion_brujita(&wx, &wy, &wz);
+
+	float sx = perro_x + 1.4f;
+	float sy = perro_y + 0.9f;
+	float sz = perro_z;
+	float frente = wx - 1.1f;                          //el rostro mira hacia el perro
+	float t = (frente - sx) / (VEL_PELOTA - velocidad); //la brujita se aleja con el perro
+	float tx = frente + velocidad * t;
+
+	agregar_proyectil(1, sx, sy, sz, (tx - sx) / t, (wy - sy) / t, (wz - sz) / t);
+}
+
+//Mueve los proyectiles, revisa choques y quita los que ya no sirven
+void actualizar_combate(void)
+{
+	float wx, wy, wz;
+	NodoProyectil **p = &proyectiles;
+
+	posicion_brujita(&wx, &wy, &wz);
+
+	//La brujita dispara cada cierto tiempo (si no esta aturdida)
+	if (aturdida > 0)
+		aturdida--;
+	else if (perro_x > 6.0f)
+	{
+		cuenta_disparo--;
+		if (cuenta_disparo <= 0)
+		{
+			disparar_bruja();
+			cuenta_disparo = BRUJA_INTERVALO;
+		}
+	}
+	if (sacudida > 0) sacudida--;
+
+	while (*p != NULL)
+	{
+		NodoProyectil *n = *p;
+		int quitar = 0;
+
+		n->x += n->vx * DT;
+		n->y += n->vy * DT;
+		n->z += n->vz * DT;
+
+		if (n->dueno == 0)
+		{
+			//Bola de la brujita contra el perro (el perro de pie mide como 1.3 de alto)
+			float dx = fabsf(n->x - perro_x);
+			float dy = fabsf(n->y - (perro_y + 0.65f));
+			float dz = fabsf(n->z - perro_z);
+
+			if (dx < 1.0f && dy < 0.5f && dz < 0.5f && invulnerable == 0)
+			{
+				golpear_perro();
+				quitar = 1;
+			}
+			if (n->x < perro_x - 6.0f || n->y < 0.0f)
+				quitar = 1;
+		}
+		else
+		{
+			//Pelota del perro contra la brujita
+			float dx = fabsf(n->x - (wx - 1.1f));
+			float dy = fabsf(n->y - wy);
+			float dz = fabsf(n->z - wz);
+
+			if (dx < 1.2f && dy < 2.2f && dz < 2.0f && aturdida == 0)
+			{
+				golpes_bruja++;
+				sacudida = 20;
+				expr_reaccion = 3;       //se pone triste un momento
+				expr_temporal = 30;
+				if (golpes_bruja >= GOLPES_PARA_ATURDIR)
+				{
+					aturdida = ATURDIDA_CUADROS;
+					golpes_bruja = 0;
+					puntos += 100;
+				}
+				quitar = 1;
+			}
+			if (n->x > perro_x + 40.0f || n->y < 0.0f)
+				quitar = 1;
+		}
+
+		//Se saca el nodo de la lista (igual que borrar de una lista enlazada)
+		if (quitar)
+		{
+			*p = n->sig;
+			free(n);
+		}
+		else
+			p = &n->sig;
+	}
+}
+
+//Dibuja las bolas de la brujita (verdes, brillan) y las pelotas del perro (rojas)
+void dibujar_proyectiles(void)
+{
+	NodoProyectil *n;
+
+	for (n = proyectiles; n != NULL; n = n->sig)
+	{
+		glPushMatrix();
+			glTranslatef(n->x, n->y, n->z);
+
+			if (n->dueno == 0)
+			{
+				glDisable(GL_LIGHTING);
+				glColor3f(0.75f, 1.0f, 0.15f);
+				glutSolidSphere(0.22, 12, 12);
+				glColor3f(0.35f, 0.75f, 0.10f);
+				glutSolidSphere(0.34, 12, 12);
+				glEnable(GL_LIGHTING);
+			}
+			else
+			{
+				glRotatef(ang_premio * 4.0f, 0.0f, 1.0f, 0.0f);
+				poner_material(0.90f, 0.15f, 0.15f, 0.60f, 40.0f);
+				glutSolidSphere(0.2, 12, 12);
+				poner_material(1.00f, 1.00f, 1.00f, 0.30f, 20.0f);
+				caja(0.42f, 0.04f, 0.04f);
+			}
+		glPopMatrix();
+	}
+}
+
 //Colisiones
-//---------------------------------------------------------------
 
 //Revisa si el perro choca con un obstaculo o recoge un premio
 void revisar_colisiones(void)
@@ -749,15 +980,7 @@ void revisar_colisiones(void)
 
 		if (dx < 1.1f && dz < 0.6f && perro_y < 0.7f && invulnerable == 0)
 		{
-			vidas--;
-			invulnerable = 90;       //1.5 segundos sin poder ser golpeado
-			expr_reaccion = 1;       //la brujita se rie (Feliz)
-			expr_temporal = 90;
-			if (vidas <= 0)
-			{
-				vidas = 0;
-				apilar_estado(ESTADO_PERDIO);
-			}
+			golpear_perro();
 		}
 	}
 
@@ -776,13 +999,12 @@ void revisar_colisiones(void)
 			puntos += PUNTOS_PELOTA;
 			expr_reaccion = 3;       //la brujita se pone triste
 			expr_temporal = 45;
+			if (municion < MAX_MUNICION) municion++;
 		}
 	}
 }
 
-//---------------------------------------------------------------
-//Indicadores en pantalla (proyeccion ortogonal, como glOrtho de clase)
-//---------------------------------------------------------------
+//Indicadores en pantalla proyeccion ortogonal, como glOrtho de clase
 
 //Dibuja un cuadrado de color en coordenadas de pantalla (pixeles)
 void cuadro(float x, float y, float ancho, float alto)
@@ -876,6 +1098,15 @@ void dibujar_indicadores(void)
 		sprintf(texto, "Puntos: %d", puntos);
 		glColor3f(1.0f, 1.0f, 1.0f);
 		escribir(20.0f, alto_ventana - 110.0f, GLUT_BITMAP_HELVETICA_18, texto);
+
+		//Pelotas guardadas y aciertos a la brujita
+		sprintf(texto, "Pelotas: %d  (F: lanzar)", municion);
+		escribir(20.0f, alto_ventana - 135.0f, GLUT_BITMAP_HELVETICA_18, texto);
+		if (aturdida > 0)
+			sprintf(texto, "Brujita aturdida!");
+		else
+			sprintf(texto, "Aciertos a la brujita: %d / %d", golpes_bruja, GOLPES_PARA_ATURDIR);
+		escribir(20.0f, alto_ventana - 160.0f, GLUT_BITMAP_HELVETICA_18, texto);
 	}
 
 	if (e == ESTADO_MENU)
@@ -889,9 +1120,10 @@ void dibujar_indicadores(void)
 		escribir_centrado(cy + 15.0f, GLUT_BITMAP_HELVETICA_18, "y recoge las pelotas. Tienes 3 vidas.");
 		escribir_centrado(cy - 25.0f, GLUT_BITMAP_HELVETICA_12, "Flechas o A / D: cambiar de carril");
 		escribir_centrado(cy - 45.0f, GLUT_BITMAP_HELVETICA_12, "Espacio o flecha arriba: saltar");
-		escribir_centrado(cy - 65.0f, GLUT_BITMAP_HELVETICA_12, "P: pausa   R: reiniciar   ESC: salir");
+		escribir_centrado(cy - 65.0f, GLUT_BITMAP_HELVETICA_12, "F: lanzar una pelota a la brujita (3 aciertos la aturden)");
+		escribir_centrado(cy - 85.0f, GLUT_BITMAP_HELVETICA_12, "P: pausa   R: reiniciar   ESC: salir");
 		glColor3f(0.40f, 0.90f, 0.40f);
-		escribir_centrado(cy - 115.0f, GLUT_BITMAP_HELVETICA_18, "Presiona ENTER para jugar");
+		escribir_centrado(cy - 125.0f, GLUT_BITMAP_HELVETICA_18, "Presiona ENTER para jugar");
 	}
 	else if (e == ESTADO_PAUSA)
 	{
@@ -932,9 +1164,7 @@ void dibujar_indicadores(void)
 	glEnable(GL_LIGHTING);
 }
 
-//---------------------------------------------------------------
 //La brujita
-//---------------------------------------------------------------
 
 //Elige la expresion segun el estado del juego y la cambia solo si es distinta
 void actualizar_expresion(void)
@@ -948,6 +1178,8 @@ void actualizar_expresion(void)
 		deseada = 3;                    //el perro gano: triste
 	else if (e == ESTADO_PERDIO)
 		deseada = 1;                    //el perro perdio: feliz
+	else if (aturdida > 0)
+		deseada = 3;                    //aturdida: triste
 	else if (expr_temporal > 0)
 		deseada = expr_reaccion;        //reaccion a un golpe o a una pelota
 
@@ -969,6 +1201,12 @@ void dibujar_brujita(void)
 	GLfloat mat_esp[] = {0.3f, 0.3f, 0.3f, 1.0f};
 	GLfloat mat_bri[] = {30.0f};
 	float flota = 0.25f * sinf(ang_premio * 0.01745f);
+	float inclina = 0.0f;                         //se tambalea al ser golpeada
+
+	if (aturdida > 0)
+		inclina = 25.0f * sinf(aturdida * 0.25f);
+	else if (sacudida > 0)
+		inclina = 8.0f * sinf(sacudida * 1.2f);
 
 	//Luz solo para el rostro, en frente de el (como la luz de yo_cara8.c)
 	glLightfv(GL_LIGHT2, GL_POSITION, luz2_pos);
@@ -983,6 +1221,7 @@ void dibujar_brujita(void)
 	glPushMatrix();
 		glTranslatef(perro_x + BRUJA_DIST, BRUJA_Y + flota, perro_z * 0.5f);
 		glRotatef(-90.0f, 0.0f, 1.0f, 0.0f);      //el frente del rostro (+z) mira hacia -x
+		glRotatef(inclina, 0.0f, 0.0f, 1.0f);
 		glScalef(BRUJA_ESCALA, BRUJA_ESCALA, BRUJA_ESCALA);
 		dibujar_rostro();                         //de rostro.h
 	glPopMatrix();
@@ -1015,6 +1254,7 @@ void display(void)
 	dibujar_obstaculos();
 	dibujar_premios();
 	dibujar_brujita();
+	dibujar_proyectiles();
 
 	//Despues de un golpe el perro parpadea
 	if (invulnerable == 0 || (invulnerable / 6) % 2 == 0)
@@ -1056,6 +1296,15 @@ void reiniciar(void)
 	puntos = 0;
 	invulnerable = 0;
 	expr_temporal = 0;
+
+	municion = 1;
+	golpes_bruja = 0;
+	aturdida = 0;
+	sacudida = 0;
+	cuenta_disparo = BRUJA_INTERVALO;
+	ojo_turno = 0;
+	liberar_proyectiles();
+
 	construir_nivel();
 }
 
@@ -1160,6 +1409,7 @@ void timer(int valor)
 	{
 		actualizar_perro();
 		revisar_colisiones();
+		actualizar_combate();
 
 		if (invulnerable > 0) invulnerable--;
 
@@ -1203,6 +1453,10 @@ void normalKeys(unsigned char key, int x, int y)
 		case 13: //enter
 			if (e == ESTADO_MENU || e == ESTADO_GANO || e == ESTADO_PERDIO)
 				reiniciar_juego();
+			break;
+		case 'f':
+		case 'F':
+			if (e == ESTADO_JUGANDO) lanzar_pelota();
 			break;
 		case 'p':
 		case 'P':
