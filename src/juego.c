@@ -2,28 +2,34 @@
 	EL PERRO SALCHICHA Y LA BRUJITA
 	Proyecto final de Graficacion por Computadora (C y OpenGL/GLUT)
 
-		ETAPA 6: Disparos de la brujita y ataque del perro
+		ETAPA 7: Cinematica de introduccion e historia
 
 	Que se agrego en esta etapa:
-		- Lista enlazada de proyectiles (la usan la brujita y el perro).
-		- La brujita dispara bolas verdes desde sus ojos, una cada 1.5 segundos,
-		  apuntando al carril donde va el perro. Se esquivan cambiando de carril
-		  o brincando. Si pegan, el perro pierde una vida (igual que un obstaculo).
-		- Ataque del perro: las pelotas que recoge se guardan como municion y con
-		  F las lanza hacia la brujita. Con 3 aciertos la brujita se aturde unos
-		  segundos (no dispara, se tambalea) y el perro gana 100 puntos.
-		- Indicadores: pelotas guardadas y aciertos a la brujita.
+		- Menu con las opciones: cinematica e historia (C), partida directa (ENTER) y salir.
+		- Cinematica de unos 115 segundos hecha con una COLA de escenas. Cada escena
+		  tiene su duracion, camara inicial y final (keyframes), subtitulos y expresion.
+		- Camara que alterna tomas: orbita, seguimiento, primer plano al rostro de la
+		  brujita, extremo primer plano a los ojos y camara en tercera persona.
+		- Interpolacion (lerp) de la camara, de la posicion de la brujita y de los
+		  vertices del rostro entre dos expresiones.
+		- ARBOL de dialogo: la brujita habla con el perro y el jugador elige la
+		  respuesta (1 = ladrar, 2 = huir).
+		- Subtitulos y barras de cine con glOrtho.
+		- Estado nuevo CINEMATICA en la pila de estados (la pausa se apila encima).
 
 	Etapas anteriores: 1 ventana y luces, 2 perro y carriles, 3 obstaculos, pelotas
-	y vidas, 4 menu, pausa y pila de estados, 5 la brujita (rostro.h).
+	y vidas, 4 menu, pausa y pila de estados, 5 la brujita (rostro.h), 6 disparos
+	y ataque del perro.
 
 	Controles:
-		ENTER: Empezar a jugar (en el menu) o jugar otra vez.
+		C: Iniciar la cinematica e historia (en el menu).
+		ENTER: Jugar partida directa (en el menu), jugar otra vez, o saltar la cinematica.
+		1 / 2: Elegir la respuesta del perro durante la cinematica.
 		Flecha izquierda / derecha (o A / D): Cambiar de carril.
 		Espacio o flecha arriba (o W): Saltar.
 		F: Lanzar una pelota a la brujita (usa las pelotas recogidas).
-		P: Pausa.
-		R: Reiniciar.
+		P: Pausa (tambien en la cinematica).
+		R: Reiniciar (la partida o la cinematica).
 		ESC: Regresar al menu (en el menu, salir).
 		Q: Pa' salir del programa.
 */
@@ -101,6 +107,7 @@ static NodoObjeto *premios = NULL;
 #define ESTADO_PAUSA 2
 #define ESTADO_GANO 3
 #define ESTADO_PERDIO 4
+#define ESTADO_CINEMATICA 5
 #define MAX_PILA 8
 
 static int pila_estados[MAX_PILA];
@@ -127,6 +134,16 @@ void desapilar_estado(void)
 int estado_juego(void)
 {
 	return pila_estados[tope];
+}
+
+//1 si se esta en la cinematica (o en pausa dentro de la cinematica)
+int en_cinematica(void)
+{
+	int e = estado_juego();
+
+	if (e == ESTADO_CINEMATICA) return 1;
+	if (e == ESTADO_PAUSA && tope > 0 && pila_estados[tope - 1] == ESTADO_CINEMATICA) return 1;
+	return 0;
 }
 
 //La brujita
@@ -164,6 +181,57 @@ typedef struct NodoProyectil
 } NodoProyectil;
 
 static NodoProyectil *proyectiles = NULL;
+
+//Cinematica
+//Un keyframe de camara: donde esta el ojo y hacia donde mira
+typedef struct Camara
+{
+	float x, y, z;              //ojo
+	float cx, cy, cz;           //centro (hacia donde mira)
+} Camara;
+
+//Escena de la cinematica (se guardan en una cola)
+typedef struct NodoEscena
+{
+	int id;
+	float dur;                  //duracion en segundos
+	int ref;                    //0 = camara relativa al perro, 1 = relativa a la brujita
+	int orbital;                //1 = la camara da una vuelta alrededor del punto de referencia
+	Camara ini, fin;            //keyframes de la camara
+	float vel_perro;            //que tan rapido camina el perro
+	float bd_ini, bd_fin;       //distancia de la brujita al perro
+	float by_ini, by_fin;       //altura de la brujita
+	int visible;                //1 = se ve a la brujita
+	int expr_ini, expr_fin;     //expresiones entre las que se interpola el rostro
+	int quien1, quien2;         //quien habla: 0 narrador, 1 brujita, 2 perro
+	const char *linea1, *linea2;
+	struct NodoEscena *sig;
+} NodoEscena;
+
+//Arbol de dialogo (arbol binario)
+typedef struct NodoDialogo
+{
+	char *texto;
+	int quien;                  //0 narrador, 1 brujita, 2 perro
+	float dur;                  //segundos que se muestra
+	int decision;               //1 = el jugador elige entre izq (ladrar) y der (huir)
+	struct NodoDialogo *izq, *der;
+} NodoDialogo;
+
+static float cin_bruja_dist = BRUJA_DIST;   //posicion de la brujita durante la cinematica
+static float cin_bruja_y = BRUJA_Y;
+static int cin_bruja_visible = 1;
+static NodoEscena *escena = NULL;           //escena que se esta reproduciendo
+
+//Funciones de la cinematica (estan mas abajo)
+void iniciar_cinematica(void);
+void terminar_cinematica(void);
+void liberar_cinematica(void);
+void elegir_dialogo(int eleccion);
+void camara_cinematica(void);
+void dibujar_extras_cine(void);
+void dibujar_overlay_cine(void);
+void actualizar_cinematica(void);
 
 //Poner el material de un objeto: color, brillo especular y dureza del brillo
 void poner_material(float r, float g, float b, float espec, float brillo)
@@ -605,7 +673,7 @@ void dibujar_perro(void)
 	glPopMatrix();
 }
 
-//Lista enlazada de objetos obstaculos 
+//Lista enlazada de objetos obstaculos y premios
 
 //Crea un nodo nuevo con malloc
 NodoObjeto *crear_nodo(int tipo, float x, float y, float z)
@@ -760,9 +828,20 @@ void dibujar_meta(void)
 //Donde esta el centro del rostro de la brujita en el mundo
 void posicion_brujita(float *x, float *y, float *z)
 {
-	*x = perro_x + BRUJA_DIST;
-	*y = BRUJA_Y + 0.25f * sinf(ang_premio * 0.01745f);
-	*z = perro_z * 0.5f;
+	float flota = 0.25f * sinf(ang_premio * 0.01745f);
+
+	if (en_cinematica())
+	{
+		*x = perro_x + cin_bruja_dist;
+		*y = cin_bruja_y + flota;
+		*z = 0.0f;
+	}
+	else
+	{
+		*x = perro_x + BRUJA_DIST;
+		*y = BRUJA_Y + flota;
+		*z = perro_z * 0.5f;
+	}
 }
 
 //El perro recibe un golpe: pierde una vida y parpadea
@@ -1050,6 +1129,7 @@ void dibujar_indicadores(void)
 {
 	char texto[60];
 	int e = estado_juego();
+	int cine = en_cinematica();
 	float cy = alto_ventana / 2.0f;
 
 	glDisable(GL_LIGHTING);
@@ -1067,7 +1147,10 @@ void dibujar_indicadores(void)
 	if (e != ESTADO_MENU)
 		cy = alto_ventana * 0.65f;
 
-	if (e != ESTADO_MENU)
+	if (cine)
+		dibujar_overlay_cine();
+
+	if (e != ESTADO_MENU && !cine)
 	{
 		//Vidas: un cuadro rojo por vida (gris si ya se perdio)
 		for (int i = 0; i < VIDAS_INICIO; i++)
@@ -1123,7 +1206,8 @@ void dibujar_indicadores(void)
 		escribir_centrado(cy - 65.0f, GLUT_BITMAP_HELVETICA_12, "F: lanzar una pelota a la brujita (3 aciertos la aturden)");
 		escribir_centrado(cy - 85.0f, GLUT_BITMAP_HELVETICA_12, "P: pausa   R: reiniciar   ESC: salir");
 		glColor3f(0.40f, 0.90f, 0.40f);
-		escribir_centrado(cy - 125.0f, GLUT_BITMAP_HELVETICA_18, "Presiona ENTER para jugar");
+		escribir_centrado(cy - 118.0f, GLUT_BITMAP_HELVETICA_18, "C: iniciar cinematica e historia");
+		escribir_centrado(cy - 145.0f, GLUT_BITMAP_HELVETICA_18, "ENTER: jugar partida directa");
 	}
 	else if (e == ESTADO_PAUSA)
 	{
@@ -1172,6 +1256,9 @@ void actualizar_expresion(void)
 	int e = estado_juego();
 	int deseada = 2;                    //jugando: enojada
 
+	if (en_cinematica())
+		return;                         //en la cinematica el rostro se interpola aparte
+
 	if (e == ESTADO_MENU || e == ESTADO_PAUSA)
 		deseada = 0;                    //serio
 	else if (e == ESTADO_GANO)
@@ -1197,11 +1284,15 @@ void actualizar_expresion(void)
 //Dibuja el rostro flotando adelante del perro, mirando hacia el
 void dibujar_brujita(void)
 {
-	GLfloat luz2_pos[] = {perro_x + BRUJA_DIST - 7.0f, BRUJA_Y + 3.0f, 0.0f, 1.0f};
 	GLfloat mat_esp[] = {0.3f, 0.3f, 0.3f, 1.0f};
 	GLfloat mat_bri[] = {30.0f};
-	float flota = 0.25f * sinf(ang_premio * 0.01745f);
+	float wx, wy, wz;
 	float inclina = 0.0f;                         //se tambalea al ser golpeada
+
+	if (en_cinematica() && !cin_bruja_visible)
+		return;
+
+	posicion_brujita(&wx, &wy, &wz);
 
 	if (aturdida > 0)
 		inclina = 25.0f * sinf(aturdida * 0.25f);
@@ -1209,6 +1300,7 @@ void dibujar_brujita(void)
 		inclina = 8.0f * sinf(sacudida * 1.2f);
 
 	//Luz solo para el rostro, en frente de el (como la luz de yo_cara8.c)
+	GLfloat luz2_pos[] = {wx - 7.0f, wy + 3.0f, wz, 1.0f};
 	glLightfv(GL_LIGHT2, GL_POSITION, luz2_pos);
 	glEnable(GL_LIGHT2);
 
@@ -1219,7 +1311,7 @@ void dibujar_brujita(void)
 	glMaterialfv(GL_FRONT_AND_BACK, GL_SHININESS, mat_bri);
 
 	glPushMatrix();
-		glTranslatef(perro_x + BRUJA_DIST, BRUJA_Y + flota, perro_z * 0.5f);
+		glTranslatef(wx, wy, wz);
 		glRotatef(-90.0f, 0.0f, 1.0f, 0.0f);      //el frente del rostro (+z) mira hacia -x
 		glRotatef(inclina, 0.0f, 0.0f, 1.0f);
 		glScalef(BRUJA_ESCALA, BRUJA_ESCALA, BRUJA_ESCALA);
@@ -1237,9 +1329,12 @@ void display(void)
 	glLoadIdentity();
 
 	//Camara en tercera persona: atras y a un lado del perro
-	gluLookAt(perro_x - 4.2, 2.7, 6.2 + perro_z * 0.4,    //ojo
-			  perro_x + 3.0, 0.8, perro_z * 0.4,          //hacia donde mira
-			  0.0, 1.0, 0.0);                             //arriba
+	if (en_cinematica() && escena != NULL)
+		camara_cinematica();                                //camara de la cinematica
+	else
+		gluLookAt(perro_x - 4.2, 2.7, 6.2 + perro_z * 0.4,    //ojo
+				  perro_x + 3.0, 0.8, perro_z * 0.4,          //hacia donde mira
+				  0.0, 1.0, 0.0);                             //arriba
 
 	//Luces: se ponen despues de la camara para que queden fijas en la escena
 	GLfloat luz0_pos[] = {-0.4f, 1.0f, 0.5f, 0.0f};         //w = 0: direccional
@@ -1250,9 +1345,14 @@ void display(void)
 	glLightfv(GL_LIGHT1, GL_SPOT_DIRECTION, luz1_dir);
 
 	dibujar_escenario();
-	dibujar_meta();
-	dibujar_obstaculos();
-	dibujar_premios();
+	if (en_cinematica())
+		dibujar_extras_cine();                              //pelota y brillo de los ojos
+	else
+	{
+		dibujar_meta();
+		dibujar_obstaculos();
+		dibujar_premios();
+	}
 	dibujar_brujita();
 	dibujar_proyectiles();
 
@@ -1320,6 +1420,7 @@ void reiniciar_juego(void)
 //Regresa al menu
 void ir_al_menu(void)
 {
+	liberar_cinematica();
 	while (estado_juego() != ESTADO_MENU)
 		desapilar_estado();
 	reiniciar();
@@ -1397,6 +1498,518 @@ void actualizar_perro(void)
 	}
 }
 
+//Cinematica: cola de escenas, camara con keyframes y arbol de dialogo
+
+static NodoEscena *cola_frente = NULL;      //la cola de escenas: se saca por el frente
+static NodoEscena *cola_final = NULL;       //y se agrega por el final
+static NodoDialogo *raiz_dialogo = NULL;    //arbol de dialogo
+static NodoDialogo *dial_actual = NULL;     //linea que se esta mostrando
+static int dial_t = 0;                      //cuadros que faltan de esa linea
+static int dial_eleccion = 0;               //0 = ladrar, 1 = huir
+static float cin_t = 0.0f;                  //segundos de la escena actual
+static float cin_total = 0.0f;              //segundos de toda la cinematica
+static float cin_duracion = 0.0f;           //duracion total
+static int cin_disparo = 0;                 //ya disparo la brujita en la escena 5
+static float cin_pelota_x = 0.0f;           //pelota que recoge el perro en la escena 2
+static int cin_pelota_visible = 0;
+
+//Interpolacion lineal y suavizada (arranca y frena despacio)
+float lerp(float a, float b, float k)
+{
+	return a + (b - a) * k;
+}
+
+float suave(float k)
+{
+	if (k < 0.0f) k = 0.0f;
+	if (k > 1.0f) k = 1.0f;
+	return k * k * (3.0f - 2.0f * k);
+}
+
+//---- Cola de escenas ----
+
+NodoEscena *nueva_escena(int id, float dur)
+{
+	NodoEscena *e = (NodoEscena *)calloc(1, sizeof(NodoEscena));
+
+	e->id = id;
+	e->dur = dur;
+	e->visible = 1;
+	e->bd_ini = BRUJA_DIST;
+	e->bd_fin = BRUJA_DIST;
+	e->by_ini = BRUJA_Y;
+	e->by_fin = BRUJA_Y;
+	return e;
+}
+
+void poner_camara(Camara *c, float x, float y, float z, float cx, float cy, float cz)
+{
+	c->x = x;
+	c->y = y;
+	c->z = z;
+	c->cx = cx;
+	c->cy = cy;
+	c->cz = cz;
+}
+
+//Mete una escena al final de la cola
+void encolar_escena(NodoEscena *e)
+{
+	e->sig = NULL;
+	if (cola_final == NULL)
+	{
+		cola_frente = e;
+		cola_final = e;
+	}
+	else
+	{
+		cola_final->sig = e;
+		cola_final = e;
+	}
+	cin_duracion += e->dur;
+}
+
+//Saca la escena del frente de la cola (NULL si ya no hay)
+NodoEscena *desencolar_escena(void)
+{
+	NodoEscena *e = cola_frente;
+
+	if (e != NULL)
+	{
+		cola_frente = e->sig;
+		if (cola_frente == NULL)
+			cola_final = NULL;
+		e->sig = NULL;
+	}
+	return e;
+}
+
+//---- Arbol de dialogo ----
+
+NodoDialogo *crear_dialogo(char *texto, int quien, float dur, int decision, NodoDialogo *izq, NodoDialogo *der)
+{
+	NodoDialogo *n = (NodoDialogo *)malloc(sizeof(NodoDialogo));
+
+	n->texto = texto;
+	n->quien = quien;
+	n->dur = dur;
+	n->decision = decision;
+	n->izq = izq;
+	n->der = der;
+	return n;
+}
+
+//Libera el arbol (primero los hijos y al final el nodo)
+void liberar_arbol(NodoDialogo *n)
+{
+	if (n == NULL) return;
+	liberar_arbol(n->izq);
+	liberar_arbol(n->der);
+	free(n);
+}
+
+//El jugador (o el tiempo) elige la respuesta del perro en el nodo de decision
+void elegir_dialogo(int eleccion)
+{
+	if (dial_actual != NULL && dial_actual->decision)
+	{
+		dial_eleccion = eleccion;
+		dial_t = 1;                  //pasa enseguida a la siguiente linea
+	}
+}
+
+//---- Construccion de la cinematica ----
+
+void construir_cinematica(void)
+{
+	NodoEscena *e;
+	NodoDialogo *ladra, *huye;
+
+	cin_duracion = 0.0f;
+
+	//Escena 1: la camara da una vuelta (orbita) alrededor del perro y baja
+	//(para las orbitas la camara es: x = radio, y = altura, z = angulo en grados)
+	e = nueva_escena(1, 18.0f);
+	e->orbital = 1;
+	poner_camara(&e->ini, 15.0f, 10.0f, 200.0f, 0.0f, 0.8f, 0.0f);
+	poner_camara(&e->fin, 6.5f, 2.2f, 330.0f, 1.5f, 0.8f, 0.0f);
+	e->vel_perro = 2.5f;
+	e->visible = 0;
+	e->linea1 = "Una noche tranquila de luna llena en el parque...";
+	e->linea2 = "Un perrito salchicha pasea sin preocupaciones.";
+	encolar_escena(e);
+
+	//Escena 2: toma de seguimiento lateral, el perro recoge su pelota
+	e = nueva_escena(2, 16.0f);
+	poner_camara(&e->ini, -3.0f, 1.3f, 6.0f, 0.5f, 0.7f, 0.0f);
+	poner_camara(&e->fin, 0.0f, 1.0f, 5.5f, 1.0f, 0.7f, 0.0f);
+	e->vel_perro = 3.5f;
+	e->visible = 0;
+	e->linea1 = "Le encanta correr y recoger sus pelotas favoritas.";
+	e->linea2 = "Es el perro mas feliz de todo el barrio.";
+	encolar_escena(e);
+
+	//Escena 3: la brujita baja del cielo y la camara la sigue; su rostro pasa de serio a feliz
+	e = nueva_escena(3, 20.0f);
+	poner_camara(&e->ini, -4.0f, 2.2f, 5.5f, 40.0f, 22.0f, 0.0f);
+	poner_camara(&e->fin, -4.0f, 2.2f, 5.5f, 24.0f, 4.6f, 0.0f);
+	e->bd_ini = 40.0f;
+	e->bd_fin = 24.0f;
+	e->by_ini = 22.0f;
+	e->by_fin = BRUJA_Y;
+	e->expr_ini = 0;
+	e->expr_fin = 1;
+	e->linea1 = "Pero alguien lo observaba desde el cielo...";
+	e->quien2 = 1;
+	e->linea2 = "Jajajaja... Que tenemos aqui?";
+	encolar_escena(e);
+
+	//Escena 4: primer plano al rostro de la brujita, habla con el perro (arbol de dialogo)
+	e = nueva_escena(4, 30.0f);
+	e->ref = 1;
+	poner_camara(&e->ini, -6.5f, 4.9f, 1.8f, 0.0f, 4.5f, 0.0f);
+	poner_camara(&e->fin, -4.9f, 4.7f, -0.3f, 0.0f, 4.45f, 0.0f);
+	e->expr_ini = 1;
+	e->expr_fin = 2;
+	encolar_escena(e);
+
+	//Escena 5: extremo primer plano a los ojos, brillan y dispara
+	e = nueva_escena(5, 14.0f);
+	e->ref = 1;
+	poner_camara(&e->ini, -5.2f, 5.0f, 0.0f, 0.0f, 4.9f, 0.0f);
+	poner_camara(&e->fin, -3.2f, 4.95f, 0.0f, 0.0f, 4.9f, 0.0f);
+	e->expr_ini = 2;
+	e->expr_fin = 2;
+	e->quien1 = 1;
+	e->linea1 = "Mis ojos nunca fallan. Ahora veras!";
+	e->linea2 = "El perrito no espero a ver mas.";
+	encolar_escena(e);
+
+	//Escena 6: camara en tercera persona (igual que en el juego) y el perro sale corriendo
+	e = nueva_escena(6, 18.0f);
+	poner_camara(&e->ini, -4.2f, 2.7f, 6.2f, 3.0f, 0.8f, 0.0f);
+	poner_camara(&e->fin, -4.2f, 2.7f, 6.2f, 3.0f, 0.8f, 0.0f);
+	e->vel_perro = 7.0f;
+	e->expr_ini = 2;
+	e->expr_fin = 2;
+	e->linea1 = "Y asi comenzo la carrera por su vida...";
+	e->linea2 = "Esquiva los obstaculos, junta pelotas y llega a la meta!";
+	encolar_escena(e);
+
+	//Arbol de dialogo de la escena 4. El nodo 3 es una decision: izq = ladrar, der = huir
+	ladra = crear_dialogo("GUAU GUAU GUAU!", 2, 4.0f, 0,
+				crear_dialogo("Que valiente... pero no te servira de nada!", 1, 6.0f, 0, NULL, NULL), NULL);
+	huye = crear_dialogo("(El perrito retrocede temblando...)", 2, 4.0f, 0,
+				crear_dialogo("Corre, corre... mis ojos te encontraran!", 1, 6.0f, 0, NULL, NULL), NULL);
+	raiz_dialogo = crear_dialogo("Vaya, vaya... un perrito salchicha en mi parque.", 1, 6.0f, 0,
+				crear_dialogo("Llevo siglos buscando uno para mi caldero.", 1, 6.0f, 0,
+					crear_dialogo("[1] Ladrar          [2] Huir", 2, 8.0f, 1, ladra, huye),
+					NULL),
+				NULL);
+}
+
+//Libera la cola, la escena actual y el arbol
+void liberar_cinematica(void)
+{
+	NodoEscena *e;
+
+	while ((e = desencolar_escena()) != NULL)
+		free(e);
+	if (escena != NULL)
+		free(escena);
+	escena = NULL;
+
+	liberar_arbol(raiz_dialogo);
+	raiz_dialogo = NULL;
+	dial_actual = NULL;
+	cin_pelota_visible = 0;
+	expr_actual = -1;           //para que el juego vuelva a poner la expresion que toca
+}
+
+//Saca la siguiente escena de la cola y la prepara
+void iniciar_escena(void)
+{
+	if (escena != NULL)
+		free(escena);
+	escena = desencolar_escena();
+	cin_t = 0.0f;
+	cin_disparo = 0;
+
+	if (escena == NULL) return;
+
+	if (escena->id == 2)
+	{
+		cin_pelota_x = perro_x + 9.0f;      //la pelota queda adelante del perro
+		cin_pelota_visible = 1;
+	}
+	if (escena->id == 4)
+	{
+		dial_actual = raiz_dialogo;
+		dial_t = (int)(dial_actual->dur * 60.0f);
+		dial_eleccion = 0;
+	}
+}
+
+//Empieza o reinicia la cinematica desde el menu
+void iniciar_cinematica(void)
+{
+	liberar_cinematica();
+	while (estado_juego() != ESTADO_MENU)
+		desapilar_estado();
+	reiniciar();
+	perro_x = 40.0f;                //lejos de los obstaculos del juego
+	apilar_estado(ESTADO_CINEMATICA);
+
+	construir_cinematica();
+	cin_total = 0.0f;
+	iniciar_escena();
+}
+
+//Termina la cinematica y empieza la partida
+void terminar_cinematica(void)
+{
+	liberar_cinematica();
+	reiniciar_juego();
+}
+
+//Mezcla dos expresiones del rostro: k = 0 es la expresion a y k = 1 la b.
+//Mueve los vertices del grafo (igual que aplicar_expresion de rostro.h pero con interpolacion)
+void mezclar_expresion(int a, int b, float k)
+{
+	for (int i = 0; i < TOTAL_NODOS; i++)
+	{
+		grafo[i].x = rostro[i][0] + lerp(cambioX[a][i], cambioX[b][i], k);
+		grafo[i].y = rostro[i][1] + lerp(cambioY[a][i], cambioY[b][i], k);
+	}
+}
+
+//Un cuadro de la cinematica (se llama 60 veces por segundo desde el timer)
+void actualizar_cinematica(void)
+{
+	float vel_guardada = velocidad;
+	float k;
+	NodoProyectil *p;
+
+	if (escena == NULL)
+	{
+		terminar_cinematica();
+		return;
+	}
+
+	cin_t += DT;
+	cin_total += DT;
+	k = suave(cin_t / escena->dur);
+
+	//El perro camina o corre segun la escena (se reutiliza actualizar_perro)
+	velocidad = escena->vel_perro;
+	actualizar_perro();
+	velocidad = vel_guardada;
+	if (escena->vel_perro == 0.0f)
+	{
+		ang_pata = 0.0f;
+		ang_oreja = 10.0f;
+	}
+
+	//La brujita: posicion y expresion interpoladas
+	cin_bruja_visible = escena->visible;
+	cin_bruja_dist = lerp(escena->bd_ini, escena->bd_fin, k);
+	cin_bruja_y = lerp(escena->by_ini, escena->by_fin, k);
+	mezclar_expresion(escena->expr_ini, escena->expr_fin, k);
+
+	//La pelota desaparece cuando el perro la recoge
+	if (cin_pelota_visible && perro_x + 1.2f >= cin_pelota_x)
+		cin_pelota_visible = 0;
+
+	//Escena 5: dispara a mitad de la escena
+	if (escena->id == 5 && !cin_disparo && cin_t > escena->dur * 0.55f)
+	{
+		disparar_bruja();
+		cin_disparo = 1;
+	}
+
+	//Los proyectiles solo vuelan (en la cinematica no hacen dano)
+	for (p = proyectiles; p != NULL; p = p->sig)
+	{
+		p->x += p->vx * DT;
+		p->y += p->vy * DT;
+		p->z += p->vz * DT;
+	}
+
+	//Arbol de dialogo: al terminar una linea pasa al hijo izquierdo o, si es decision, al elegido
+	if (dial_actual != NULL)
+	{
+		dial_t--;
+		if (dial_t <= 0)
+		{
+			if (dial_actual->decision && dial_eleccion == 1)
+				dial_actual = dial_actual->der;
+			else
+				dial_actual = dial_actual->izq;
+
+			if (dial_actual != NULL)
+				dial_t = (int)(dial_actual->dur * 60.0f);
+		}
+	}
+
+	//Pasa a la siguiente escena (la 4 termina cuando se acaba el dialogo)
+	if (cin_t >= escena->dur || (escena->id == 4 && dial_actual == NULL))
+		iniciar_escena();
+}
+
+//Camara de la cinematica: interpola entre el keyframe inicial y el final de la escena
+void camara_cinematica(void)
+{
+	Camara *a = &escena->ini;
+	Camara *b = &escena->fin;
+	float k = suave(cin_t / escena->dur);
+	float ref = perro_x;                      //las posiciones en x son relativas al perro o a la brujita
+	float ex, ey, ez, cx, cy, cz;
+
+	if (escena->ref == 1)
+		ref = perro_x + cin_bruja_dist;
+
+	if (escena->orbital)
+	{
+		float r = lerp(a->x, b->x, k);
+		float ang = lerp(a->z, b->z, k) * 0.01745f;
+
+		ex = ref + r * cosf(ang);
+		ey = lerp(a->y, b->y, k);
+		ez = r * sinf(ang);
+	}
+	else
+	{
+		ex = ref + lerp(a->x, b->x, k);
+		ey = lerp(a->y, b->y, k);
+		ez = lerp(a->z, b->z, k);
+	}
+	cx = ref + lerp(a->cx, b->cx, k);
+	cy = lerp(a->cy, b->cy, k);
+	cz = lerp(a->cz, b->cz, k);
+
+	//Cuando habla el perro la camara corta a un primer plano del perro
+	if (escena->id == 4 && dial_actual != NULL && dial_actual->quien == 2)
+	{
+		ex = perro_x + 4.5f;
+		ey = 1.2f;
+		ez = 3.2f;
+		cx = perro_x + 0.5f;
+		cy = 0.8f;
+		cz = 0.0f;
+	}
+
+	gluLookAt(ex, ey, ez, cx, cy, cz, 0.0, 1.0, 0.0);
+}
+
+//Cosas que solo se ven en la cinematica: la pelota del perro y el brillo de los ojos
+void dibujar_extras_cine(void)
+{
+	if (cin_pelota_visible)
+	{
+		glPushMatrix();
+			glTranslatef(cin_pelota_x, 0.7f, 0.0f);
+			glRotatef(ang_premio, 0.0f, 1.0f, 0.0f);
+			poner_material(0.90f, 0.15f, 0.15f, 0.60f, 40.0f);
+			glutSolidSphere(0.24, 14, 14);
+			poner_material(1.00f, 1.00f, 1.00f, 0.30f, 20.0f);
+			caja(0.5f, 0.04f, 0.04f);
+		glPopMatrix();
+	}
+
+	//Escena 5: los ojos de la brujita brillan
+	if (escena != NULL && escena->id == 5)
+	{
+		float wx, wy, wz;
+		float brillo = 0.09f + 0.03f * sinf(cin_t * 10.0f);
+
+		posicion_brujita(&wx, &wy, &wz);
+		glDisable(GL_LIGHTING);
+		glColor3f(0.75f, 1.0f, 0.15f);
+		for (int lado = -1; lado <= 1; lado += 2)
+		{
+			glPushMatrix();
+				glTranslatef(wx - 0.55f, wy + 0.44f, wz + lado * 0.95f);
+				glutSolidSphere(brillo, 10, 10);
+			glPopMatrix();
+		}
+		glEnable(GL_LIGHTING);
+	}
+}
+
+//Barras de cine, subtitulos y barra de avance (se dibuja en proyeccion ortogonal)
+void dibujar_overlay_cine(void)
+{
+	char texto[120];
+	char *linea = NULL;
+	int quien = 0;
+
+	//Barras negras arriba y abajo
+	glColor3f(0.0f, 0.0f, 0.0f);
+	cuadro(0.0f, 0.0f, ancho_ventana, 110.0f);
+	cuadro(0.0f, alto_ventana - 56.0f, ancho_ventana, 56.0f);
+
+	glColor3f(0.6f, 0.6f, 0.6f);
+	escribir(20.0f, alto_ventana - 34.0f, GLUT_BITMAP_HELVETICA_12,
+			 "CINEMATICA    P: pausa   R: reiniciar   ENTER: saltar   ESC: menu");
+
+	//Barra de avance de toda la cinematica
+	glColor3f(0.25f, 0.25f, 0.25f);
+	cuadro(0.0f, 0.0f, ancho_ventana, 6.0f);
+	glColor3f(0.95f, 0.75f, 0.10f);
+	if (cin_duracion > 0.0f)
+		cuadro(0.0f, 0.0f, ancho_ventana * (cin_total / cin_duracion), 6.0f);
+
+	//Subtitulo: en la escena 4 sale del arbol de dialogo, en las demas son dos lineas
+	if (escena == NULL) return;
+
+	if (escena->id == 4)
+	{
+		if (dial_actual != NULL)
+		{
+			linea = dial_actual->texto;
+			quien = dial_actual->quien;
+		}
+	}
+	else if (cin_t < escena->dur * 0.5f)
+	{
+		linea = (char *)escena->linea1;
+		quien = escena->quien1;
+	}
+	else
+	{
+		linea = (char *)escena->linea2;
+		quien = escena->quien2;
+	}
+
+	if (linea != NULL)
+	{
+		if (quien == 1)
+		{
+			glColor3f(0.75f, 1.0f, 0.25f);
+			sprintf(texto, "Brujita: %s", linea);
+		}
+		else if (quien == 2)
+		{
+			glColor3f(1.0f, 0.70f, 0.30f);
+			sprintf(texto, "Perro: %s", linea);
+		}
+		else
+		{
+			glColor3f(1.0f, 1.0f, 1.0f);
+			sprintf(texto, "%s", linea);
+		}
+		escribir_centrado(58.0f, GLUT_BITMAP_HELVETICA_18, texto);
+
+		//En la decision se muestra cuanto tiempo queda para elegir
+		if (dial_actual != NULL && dial_actual->decision)
+		{
+			glColor3f(0.8f, 0.8f, 0.8f);
+			sprintf(texto, "Elige con 1 o 2 (%d s)", dial_t / 60 + 1);
+			escribir_centrado(28.0f, GLUT_BITMAP_HELVETICA_12, texto);
+		}
+	}
+}
+
 //Se ejecuta cada 16 ms
 void timer(int valor)
 {
@@ -1416,6 +2029,8 @@ void timer(int valor)
 		if (perro_x >= META)
 			apilar_estado(ESTADO_GANO);
 	}
+	else if (estado_juego() == ESTADO_CINEMATICA)
+		actualizar_cinematica();
 
 	glutPostRedisplay();
 	glutTimerFunc(MS_CUADRO, timer, 0);
@@ -1450,9 +2065,21 @@ void normalKeys(unsigned char key, int x, int y)
 		case 'Q':
 			exit(0);
 			break;
-		case 13: //enter
+		case 13: //enter: en el menu juega directo, en la cinematica la salta
 			if (e == ESTADO_MENU || e == ESTADO_GANO || e == ESTADO_PERDIO)
 				reiniciar_juego();
+			else if (e == ESTADO_CINEMATICA)
+				terminar_cinematica();
+			break;
+		case 'c':
+		case 'C':
+			if (e == ESTADO_MENU)
+				iniciar_cinematica();
+			break;
+		case '1':
+		case '2':
+			if (e == ESTADO_CINEMATICA)
+				elegir_dialogo(key == '2');
 			break;
 		case 'f':
 		case 'F':
@@ -1460,7 +2087,7 @@ void normalKeys(unsigned char key, int x, int y)
 			break;
 		case 'p':
 		case 'P':
-			if (e == ESTADO_JUGANDO)
+			if (e == ESTADO_JUGANDO || e == ESTADO_CINEMATICA)
 				apilar_estado(ESTADO_PAUSA);
 			else if (e == ESTADO_PAUSA)
 				desapilar_estado();
@@ -1480,7 +2107,9 @@ void normalKeys(unsigned char key, int x, int y)
 			break;
 		case 'r':
 		case 'R':
-			if (e != ESTADO_MENU)
+			if (en_cinematica())
+				iniciar_cinematica();       //reinicia la cinematica
+			else if (e != ESTADO_MENU)
 				reiniciar_juego();
 			break;
 	}
