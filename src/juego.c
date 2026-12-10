@@ -1,38 +1,4 @@
-/*
-	EL PERRO SALCHICHA Y LA BRUJITA
-	Proyecto final de Graficacion por Computadora (C y OpenGL/GLUT)
 
-		ETAPA 7: Cinematica de introduccion e historia
-
-	Que se agrego en esta etapa:
-		- Menu con las opciones: cinematica e historia (C), partida directa (ENTER) y salir.
-		- Cinematica de unos 115 segundos hecha con una COLA de escenas. Cada escena
-		  tiene su duracion, camara inicial y final (keyframes), subtitulos y expresion.
-		- Camara que alterna tomas: orbita, seguimiento, primer plano al rostro de la
-		  brujita, extremo primer plano a los ojos y camara en tercera persona.
-		- Interpolacion (lerp) de la camara, de la posicion de la brujita y de los
-		  vertices del rostro entre dos expresiones.
-		- ARBOL de dialogo: la brujita habla con el perro y el jugador elige la
-		  respuesta (1 = ladrar, 2 = huir).
-		- Subtitulos y barras de cine con glOrtho.
-		- Estado nuevo CINEMATICA en la pila de estados (la pausa se apila encima).
-
-	Etapas anteriores: 1 ventana y luces, 2 perro y carriles, 3 obstaculos, pelotas
-	y vidas, 4 menu, pausa y pila de estados, 5 la brujita (rostro.h), 6 disparos
-	y ataque del perro.
-
-	Controles:
-		C: Iniciar la cinematica e historia (en el menu).
-		ENTER: Jugar partida directa (en el menu), jugar otra vez, o saltar la cinematica.
-		1 / 2: Elegir la respuesta del perro durante la cinematica.
-		Flecha izquierda / derecha (o A / D): Cambiar de carril.
-		Espacio o flecha arriba (o W): Saltar.
-		F: Lanzar una pelota a la brujita (usa las pelotas recogidas).
-		P: Pausa (tambien en la cinematica).
-		R: Reiniciar (la partida o la cinematica).
-		ESC: Regresar al menu (en el menu, salir).
-		Q: Pa' salir del programa.
-*/
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -51,6 +17,7 @@
 #define VEL_SALTO 9.0f
 
 //Texturas
+//Identificadores de las 4 texturas los asigna glGenTextures en las funciones cargar_text_*
 static GLuint tex_piso_id;
 static GLuint tex_pasto_id;
 static GLuint tex_pelaje_id;
@@ -64,6 +31,7 @@ static float perro_vy = 0.0f;     //velocidad vertical del salto
 static float perro_yaw = 0.0f;    //se voltea un poco al cambiar de carril
 static int carril = 0;            //-1, 0 o 1
 static int en_suelo = 1;
+//Velocidad con la que avanza el perro (unidades por segundo)
 static float velocidad = 7.0f;
 
 //Angulos de la animacion de correr
@@ -81,6 +49,7 @@ static int vidas = VIDAS_INICIO;
 static int puntos = 0;
 static int invulnerable = 0;     //cuadros que faltan para poder ser golpeado otra vez
 static float ang_premio = 0.0f;  //los premios giran
+//Tamano actual de la ventana en pixeles (reshape lo actualiza); lo usa el HUD en 2D
 static int ancho_ventana = 960;
 static int alto_ventana = 640;
 
@@ -98,6 +67,7 @@ typedef struct NodoObjeto
 	struct NodoObjeto *sig;
 } NodoObjeto;
 
+//Cabezas de las listas (NULL = lista vacia)
 static NodoObjeto *obstaculos = NULL;
 static NodoObjeto *premios = NULL;
 
@@ -110,12 +80,15 @@ static NodoObjeto *premios = NULL;
 #define ESTADO_CINEMATICA 5
 #define MAX_PILA 8
 
+//La pila es un arreglo: pila_estados[tope] es el estado actual (tope = -1 es pila vacia).
+//La pausa se apila encima de JUGANDO o CINEMATICA y al continuar se desapila
 static int pila_estados[MAX_PILA];
 static int tope = -1;
 
 //Mete un estado a la pila
 void apilar_estado(int e)
 {
+	//Solo se agrega si todavia hay lugar en el arreglo
 	if (tope < MAX_PILA - 1)
 	{
 		tope++;
@@ -250,13 +223,16 @@ void poner_material(float r, float g, float b, float espec, float brillo)
 //Textura del camino: losas de piedra de dos tonos con juntas
 void cargar_text_piso(int width, int height)
 {
+	//Arreglo con la imagen: 3 bytes (rojo, verde, azul) por cada pixel
 	GLubyte *imagen = (GLubyte *)malloc(width * height * 3 * sizeof(GLubyte));
 
+	//Se llena la imagen pixel por pixel (i = fila, j = columna, idx = posicion en el arreglo)
 	for (int i = 0; i < height; i++)
 	{
 		for (int j = 0; j < width; j++)
 		{
 			int idx = (i * width + j) * 3;
+			//losa: tablero de losas de 32 pixeles; junta: linea oscura entre las losas
 			int losa  = (((i & 0x20) == 0) ^ ((j & 0x20) == 0));
 			int junta = ((i & 0x1F) == 0) || ((j & 0x1F) == 0);
 
@@ -281,28 +257,35 @@ void cargar_text_piso(int width, int height)
 		}
 	}
 
+	//Se crea la textura, se activa (bind) y se configura: REPEAT repite la imagen fuera de 0 a 1
+	//y LINEAR suaviza la imagen al agrandarla o reducirla
 	glGenTextures(1, &tex_piso_id);
 	glBindTexture(GL_TEXTURE_2D, tex_piso_id);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	//Se copia la imagen a la textura (nivel 0, formato RGB, 8 bits por canal)
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0,
 				 GL_RGB, GL_UNSIGNED_BYTE, imagen);
 
+	//La imagen ya esta en la textura, se libera la copia en memoria
 	free(imagen);
 }
 
 //Textura del pasto: dos verdes y algunos puntos claros
 void cargar_text_pasto(int width, int height)
 {
+	//Arreglo con la imagen: 3 bytes (rojo, verde, azul) por cada pixel
 	GLubyte *imagen = (GLubyte *)malloc(width * height * 3 * sizeof(GLubyte));
 
+	//Se llena la imagen pixel por pixel (i = fila, j = columna, idx = posicion en el arreglo)
 	for (int i = 0; i < height; i++)
 	{
 		for (int j = 0; j < width; j++)
 		{
 			int idx = (i * width + j) * 3;
+			//c alterna dos verdes en rayitas; claro marca puntitos de pasto claro repartidos con una formula
 			int c = (((i >> 1) ^ (j >> 2)) & 1);
 			int claro = ((i * 7 + j * 13) % 17 == 0);
 
@@ -327,28 +310,35 @@ void cargar_text_pasto(int width, int height)
 		}
 	}
 
+	//Se crea la textura, se activa (bind) y se configura: REPEAT repite la imagen fuera de 0 a 1
+	//y LINEAR suaviza la imagen al agrandarla o reducirla
 	glGenTextures(1, &tex_pasto_id);
 	glBindTexture(GL_TEXTURE_2D, tex_pasto_id);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	//Se copia la imagen a la textura (nivel 0, formato RGB, 8 bits por canal)
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0,
 				 GL_RGB, GL_UNSIGNED_BYTE, imagen);
 
+	//La imagen ya esta en la textura, se libera la copia en memoria
 	free(imagen);
 }
 
 //Textura del pelaje: dos cafes parecidos en tablero, como la cara de clase
 void cargar_text_pelaje(int width, int height)
 {
+	//Arreglo con la imagen: 3 bytes (rojo, verde, azul) por cada pixel
 	GLubyte *imagen = (GLubyte *)malloc(width * height * 3 * sizeof(GLubyte));
 
+	//Se llena la imagen pixel por pixel (i = fila, j = columna, idx = posicion en el arreglo)
 	for (int i = 0; i < height; i++)
 	{
 		for (int j = 0; j < width; j++)
 		{
 			int idx = (i * width + j) * 3;
+			//Tablero de cuadritos de 4 pixeles: c vale 255 o 0 y decide cual de los dos cafes se usa
 			int c = (((i & 0x4) == 0) ^ ((j & 0x4) == 0)) * 255;
 
 			if (c)
@@ -366,28 +356,35 @@ void cargar_text_pelaje(int width, int height)
 		}
 	}
 
+	//Se crea la textura, se activa (bind) y se configura: REPEAT repite la imagen fuera de 0 a 1
+	//y LINEAR suaviza la imagen al agrandarla o reducirla
 	glGenTextures(1, &tex_pelaje_id);
 	glBindTexture(GL_TEXTURE_2D, tex_pelaje_id);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	//Se copia la imagen a la textura (nivel 0, formato RGB, 8 bits por canal)
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0,
 				 GL_RGB, GL_UNSIGNED_BYTE, imagen);
 
+	//La imagen ya esta en la textura, se libera la copia en memoria
 	free(imagen);
 }
 
 //Textura del pelo oscuro (orejas, patas, nariz y ojos)
 void cargar_text_oscuro(int width, int height)
 {
+	//Arreglo con la imagen: 3 bytes (rojo, verde, azul) por cada pixel
 	GLubyte *imagen = (GLubyte *)malloc(width * height * 3 * sizeof(GLubyte));
 
+	//Se llena la imagen pixel por pixel (i = fila, j = columna, idx = posicion en el arreglo)
 	for (int i = 0; i < height; i++)
 	{
 		for (int j = 0; j < width; j++)
 		{
 			int idx = (i * width + j) * 3;
+			//Igual que el pelaje pero con cafes mas oscuros
 			int c = (((i & 0x4) == 0) ^ ((j & 0x4) == 0)) * 255;
 
 			if (c)
@@ -405,15 +402,19 @@ void cargar_text_oscuro(int width, int height)
 		}
 	}
 
+	//Se crea la textura, se activa (bind) y se configura: REPEAT repite la imagen fuera de 0 a 1
+	//y LINEAR suaviza la imagen al agrandarla o reducirla
 	glGenTextures(1, &tex_oscuro_id);
 	glBindTexture(GL_TEXTURE_2D, tex_oscuro_id);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	//Se copia la imagen a la textura (nivel 0, formato RGB, 8 bits por canal)
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0,
 				 GL_RGB, GL_UNSIGNED_BYTE, imagen);
 
+	//La imagen ya esta en la textura, se libera la copia en memoria
 	free(imagen);
 }
 
@@ -421,7 +422,9 @@ void cargar_text_oscuro(int width, int height)
 //esc dice cada cuantas unidades se repite la textura
 void suelo(float xa, float xb, float za, float zb, float esc)
 {
+	//Normal hacia arriba (+y) para que la luz ilumine el piso
 	glNormal3f(0.0f, 1.0f, 0.0f);
+	//Dos triangulos forman el rectangulo; las coordenadas de textura se dividen entre esc
 	glBegin(GL_TRIANGLES);
 		glTexCoord2f(xa / esc, za / esc); glVertex3f(xa, 0.0f, za);
 		glTexCoord2f(xb / esc, za / esc); glVertex3f(xb, 0.0f, za);
@@ -436,9 +439,11 @@ void suelo(float xa, float xb, float za, float zb, float esc)
 //Dibuja el camino, el pasto, las vallas, los arboles y la luna
 void dibujar_escenario(void)
 {
+	//Solo se dibuja un tramo cerca del perro (30 atras y 90 adelante); el tramo se mueve con el perro
 	float x0 = perro_x - 30.0f;
 	float x1 = perro_x + 90.0f;
 
+	//GL_MODULATE: el color de la textura se multiplica por el de la luz
 	glEnable(GL_TEXTURE_2D);
 	glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
@@ -452,10 +457,12 @@ void dibujar_escenario(void)
 	suelo(x0, x1, 3.4f, 40.0f, 4.0f);
 	suelo(x0, x1, -40.0f, -3.4f, 4.0f);
 
+	//De aqui en adelante los objetos no llevan textura
 	glDisable(GL_TEXTURE_2D);
 
 	//Vallas: un poste cada 3 unidades y dos barras largas
 	poner_material(0.55f, 0.36f, 0.18f, 0.05f, 5.0f);
+	//Indice del primer poste que cae dentro del tramo visible
 	int primero = (int)(x0 / 3.0f);
 	for (int i = primero; i * 3.0f < x1; i++)
 	{
@@ -471,6 +478,7 @@ void dibujar_escenario(void)
 			glutSolidCube(1.0);
 		glPopMatrix();
 	}
+	//Dos barras largas horizontales, una por cada lado del camino (un cubo muy estirado)
 	glPushMatrix();
 		glTranslatef((x0 + x1) / 2.0f, 0.6f, 3.7f);
 		glScalef(x1 - x0, 0.08f, 0.06f);
@@ -486,6 +494,8 @@ void dibujar_escenario(void)
 	int primer_arbol = (int)(x0 / 8.0f);
 	for (int i = primer_arbol; i * 8.0f < x1; i++)
 	{
+		//Los arboles se alternan de lado y su distancia y tamano cambian con operaciones sobre i
+		//(se ven distintos sin usar numeros aleatorios y no cambian entre cuadros)
 		float lado = (i % 2 == 0) ? 1.0f : -1.0f;
 		float z = lado * (8.0f + (i * 37) % 5);
 		float tam = 0.8f + ((i * 13) % 7) * 0.1f;
@@ -537,6 +547,7 @@ void activar_textura(GLuint id)
 	glBindTexture(GL_TEXTURE_2D, id);
 	glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
+	//glTexGen calcula las coordenadas de textura con la posicion del vertice (no se usa glTexCoord)
 	glTexGeni(GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
 	glTexGeni(GL_T, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
 	glTexGenfv(GL_S, GL_OBJECT_PLANE, plano_s);
@@ -545,6 +556,7 @@ void activar_textura(GLuint id)
 	glEnable(GL_TEXTURE_GEN_T);
 }
 
+//Apaga la textura y la generacion automatica de coordenadas
 void desactivar_textura(void)
 {
 	glDisable(GL_TEXTURE_GEN_S);
@@ -578,6 +590,8 @@ void dibujar_pata(float x, float z, float angulo)
 //Dibuja el perro salchicha. El cuerpo es la raiz y todo lo demas cuelga de el
 void dibujar_perro(void)
 {
+	//inclina: giro del cuerpo al saltar; rebote: sube y baja un poco al trotar
+	//pata_a y pata_b: angulos de los dos pares de patas (en diagonal)
 	float inclina = 0.0f;
 	float rebote = 0.0f;
 	float pata_a, pata_b;
@@ -601,6 +615,8 @@ void dibujar_perro(void)
 		if (inclina < -25.0f) inclina = -25.0f;
 	}
 
+	//El cuerpo es la raiz de la jerarquia: la posicion y el giro que se aplican aqui
+	//afectan a todas las partes que cuelgan de el (cabeza, cola, orejas y patas)
 	glPushMatrix();
 		glTranslatef(perro_x, perro_y + 0.64f + rebote, perro_z);
 		glRotatef(perro_yaw, 0.0f, 1.0f, 0.0f);
@@ -719,6 +735,8 @@ void construir_nivel(void)
 	liberar_lista(&obstaculos);
 	liberar_lista(&premios);
 
+	//Se recorre la pista de 9 en 9 unidades hasta 10 antes de la meta.
+	//Los carriles salen de formulas con i, asi el patron es fijo y repetible
 	for (int i = 0; 18.0f + i * 9.0f < META - 10.0f; i++)
 	{
 		float x = 18.0f + i * 9.0f;
@@ -742,10 +760,12 @@ void construir_nivel(void)
 }
 
 //Dibujo de obstaculos, premios y meta
+//Dibuja los obstaculos de la lista (tipo 0 = caja de madera, tipo 1 = piedra)
 void dibujar_obstaculos(void)
 {
 	NodoObjeto *n;
 
+	//Se recorre la lista nodo por nodo hasta llegar a NULL
 	for (n = obstaculos; n != NULL; n = n->sig)
 	{
 		//Solo los que estan cerca de la camara
@@ -773,6 +793,7 @@ void dibujar_obstaculos(void)
 	}
 }
 
+//Dibuja los premios (pelotas) que siguen activos; giran con ang_premio
 void dibujar_premios(void)
 {
 	NodoObjeto *n;
@@ -823,13 +844,16 @@ void dibujar_meta(void)
 	glPopMatrix();
 }
 
+
 //Combate: disparos de la brujita y pelotas del perro
 
 //Donde esta el centro del rostro de la brujita en el mundo
 void posicion_brujita(float *x, float *y, float *z)
 {
+	//flota: sube y baja suavemente con el tiempo (0.01745 = pi / 180, pasa grados a radianes)
 	float flota = 0.25f * sinf(ang_premio * 0.01745f);
 
+	//En la cinematica la brujita usa las variables de la escena; en el juego va fija adelante del perro
 	if (en_cinematica())
 	{
 		*x = perro_x + cin_bruja_dist;
@@ -935,6 +959,7 @@ void lanzar_pelota(void)
 void actualizar_combate(void)
 {
 	float wx, wy, wz;
+	//p apunta al apuntador que lleva al nodo actual: asi se puede borrar un nodo sin guardar el anterior
 	NodoProyectil **p = &proyectiles;
 
 	posicion_brujita(&wx, &wy, &wz);
@@ -953,11 +978,13 @@ void actualizar_combate(void)
 	}
 	if (sacudida > 0) sacudida--;
 
+	//Se recorre la lista; si un nodo se quita, p no avanza porque *p ya apunta al siguiente
 	while (*p != NULL)
 	{
 		NodoProyectil *n = *p;
 		int quitar = 0;
 
+		//Movimiento en linea recta: cada eje avanza velocidad * DT
 		n->x += n->vx * DT;
 		n->y += n->vy * DT;
 		n->z += n->vz * DT;
@@ -984,6 +1011,7 @@ void actualizar_combate(void)
 			float dy = fabsf(n->y - wy);
 			float dz = fabsf(n->z - wz);
 
+			//Choque por distancia en cada eje (caja de colision); aturdida == 0 evita contar golpes mientras esta aturdida
 			if (dx < 1.2f && dy < 2.2f && dz < 2.0f && aturdida == 0)
 			{
 				golpes_bruja++;
@@ -1045,7 +1073,6 @@ void dibujar_proyectiles(void)
 }
 
 //Colisiones
-
 //Revisa si el perro choca con un obstaculo o recoge un premio
 void revisar_colisiones(void)
 {
@@ -1082,6 +1109,7 @@ void revisar_colisiones(void)
 		}
 	}
 }
+
 
 //Indicadores en pantalla proyeccion ortogonal, como glOrtho de clase
 
@@ -1132,6 +1160,8 @@ void dibujar_indicadores(void)
 	int cine = en_cinematica();
 	float cy = alto_ventana / 2.0f;
 
+	//Para dibujar en 2D se apagan la luz y el z-buffer y se cambia a una proyeccion ortogonal en pixeles
+	//(el origen (0, 0) queda abajo a la izquierda de la ventana)
 	glDisable(GL_LIGHTING);
 	glDisable(GL_DEPTH_TEST);
 
@@ -1150,6 +1180,7 @@ void dibujar_indicadores(void)
 	if (cine)
 		dibujar_overlay_cine();
 
+	//Indicadores de la partida: no se muestran en el menu ni en la cinematica
 	if (e != ESTADO_MENU && !cine)
 	{
 		//Vidas: un cuadro rojo por vida (gris si ya se perdio)
@@ -1192,6 +1223,7 @@ void dibujar_indicadores(void)
 		escribir(20.0f, alto_ventana - 160.0f, GLUT_BITMAP_HELVETICA_18, texto);
 	}
 
+	//Se dibuja el panel que corresponde al estado: menu, pausa o pantalla de fin
 	if (e == ESTADO_MENU)
 	{
 		panel(600.0f, 340.0f, cy);
@@ -1239,6 +1271,7 @@ void dibujar_indicadores(void)
 		escribir_centrado(cy - 50.0f, GLUT_BITMAP_HELVETICA_18, "ESC: menu");
 	}
 
+	//Se restauran las dos matrices y se vuelven a activar la luz y el z-buffer para el 3D del siguiente cuadro
 	glPopMatrix();
 	glMatrixMode(GL_PROJECTION);
 	glPopMatrix();
@@ -1322,6 +1355,8 @@ void dibujar_brujita(void)
 	glDisable(GL_LIGHT2);
 }
 
+//Dibuja un cuadro: limpia los buffers, pone la camara y las luces, dibuja la escena 3D
+//y encima los indicadores 2D. Con doble buffer se dibuja atras y glutSwapBuffers lo muestra
 void display(void)
 {
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -1344,6 +1379,7 @@ void display(void)
 	glLightfv(GL_LIGHT1, GL_POSITION, luz1_pos);
 	glLightfv(GL_LIGHT1, GL_SPOT_DIRECTION, luz1_dir);
 
+	//Escena 3D (el z-buffer se encarga de ocultar lo que queda detras)
 	dibujar_escenario();
 	if (en_cinematica())
 		dibujar_extras_cine();                              //pelota y brillo de los ojos
@@ -1365,6 +1401,7 @@ void display(void)
 	glutSwapBuffers();
 }
 
+//Se llama al abrir o cambiar el tamano de la ventana: ajusta el viewport y la proyeccion en perspectiva
 void reshape(int width, int height)
 {
 	if (height == 0) height = 1;
@@ -1375,6 +1412,8 @@ void reshape(int width, int height)
 	glMatrixMode(GL_PROJECTION);
 	glLoadIdentity();
 
+	//El ancho de la ventana de vista depende del aspecto para no deformar la imagen;
+	//glFrustum(izq, der, abajo, arriba, cerca, lejos)
 	float aspect = (float)width / (float)height;
 	glFrustum(-0.5 * aspect, 0.5 * aspect, -0.5, 0.5, 1.0, 150.0);
 
@@ -1434,6 +1473,7 @@ void cambiar_carril(int dir)
 	if (carril < -1) carril = -1;
 }
 
+//El salto solo empieza si el perro esta en el suelo (no hay doble salto)
 void saltar(void)
 {
 	if (en_suelo)
@@ -1452,6 +1492,7 @@ void actualizar_perro(void)
 	//Se acerca poco a poco al carril elegido
 	float destino = carril * ANCHO_CARRIL;
 	perro_z += (destino - perro_z) * 0.2f;
+	//perro_yaw: el perro se voltea un poco mientras cambia de carril
 	perro_yaw = (perro_z - destino) * 18.0f;
 
 	//Salto con gravedad
@@ -1519,6 +1560,7 @@ float lerp(float a, float b, float k)
 	return a + (b - a) * k;
 }
 
+//Version suavizada: k se limita entre 0 y 1 y se curva con k*k*(3 - 2k) (smoothstep)
 float suave(float k)
 {
 	if (k < 0.0f) k = 0.0f;
@@ -1528,6 +1570,7 @@ float suave(float k)
 
 //---- Cola de escenas ----
 
+//Crea una escena con valores por defecto (calloc deja todos los campos en cero)
 NodoEscena *nueva_escena(int id, float dur)
 {
 	NodoEscena *e = (NodoEscena *)calloc(1, sizeof(NodoEscena));
@@ -1542,6 +1585,7 @@ NodoEscena *nueva_escena(int id, float dur)
 	return e;
 }
 
+//Llena un keyframe de camara: (x, y, z) es el ojo y (cx, cy, cz) hacia donde mira
 void poner_camara(Camara *c, float x, float y, float z, float cx, float cy, float cz)
 {
 	c->x = x;
@@ -1586,6 +1630,7 @@ NodoEscena *desencolar_escena(void)
 
 //---- Arbol de dialogo ----
 
+//Crea un nodo del arbol de dialogo con malloc (izq y der son los hijos, NULL si no hay)
 NodoDialogo *crear_dialogo(char *texto, int quien, float dur, int decision, NodoDialogo *izq, NodoDialogo *der)
 {
 	NodoDialogo *n = (NodoDialogo *)malloc(sizeof(NodoDialogo));
@@ -1620,6 +1665,7 @@ void elegir_dialogo(int eleccion)
 
 //---- Construccion de la cinematica ----
 
+//Arma la cola con las 6 escenas y el arbol de dialogo (se llama al iniciar la cinematica)
 void construir_cinematica(void)
 {
 	NodoEscena *e;
@@ -1750,7 +1796,7 @@ void iniciar_escena(void)
 	}
 }
 
-//Empieza o reinicia la cinematica desde el menu
+//Empieza (o reinicia) la cinematica desde el menu
 void iniciar_cinematica(void)
 {
 	liberar_cinematica();
@@ -1783,9 +1829,10 @@ void mezclar_expresion(int a, int b, float k)
 	}
 }
 
-//Un cuadro de la cinematica (se llama 60 veces por segundo desde el timer)
+//Un cuadro de la cinematica se llama 60 veces por segundo desde el timer
 void actualizar_cinematica(void)
 {
+	//Se guarda la velocidad del juego porque la cinematica usa la de cada escena
 	float vel_guardada = velocidad;
 	float k;
 	NodoProyectil *p;
@@ -1798,6 +1845,7 @@ void actualizar_cinematica(void)
 
 	cin_t += DT;
 	cin_total += DT;
+	//k va de 0 a 1 durante la escena; suave() lo curva para que arranque y frene despacio
 	k = suave(cin_t / escena->dur);
 
 	//El perro camina o corre segun la escena (se reutiliza actualizar_perro)
@@ -1865,9 +1913,11 @@ void camara_cinematica(void)
 	float ref = perro_x;                      //las posiciones en x son relativas al perro o a la brujita
 	float ex, ey, ez, cx, cy, cz;
 
+	//Si la escena es relativa a la brujita, la referencia se mueve a su posicion
 	if (escena->ref == 1)
 		ref = perro_x + cin_bruja_dist;
 
+	//Orbital: a->x es el radio, y la altura y z el angulo en grados; con cos y sen se calcula el punto del circulo
 	if (escena->orbital)
 	{
 		float r = lerp(a->x, b->x, k);
@@ -1879,10 +1929,12 @@ void camara_cinematica(void)
 	}
 	else
 	{
+		//No orbital: cada coordenada se interpola con lerp entre los dos keyframes
 		ex = ref + lerp(a->x, b->x, k);
 		ey = lerp(a->y, b->y, k);
 		ez = lerp(a->z, b->z, k);
 	}
+	//El punto al que mira la camara tambien se interpola
 	cx = ref + lerp(a->cx, b->cx, k);
 	cy = lerp(a->cy, b->cy, k);
 	cz = lerp(a->cz, b->cz, k);
@@ -1898,6 +1950,7 @@ void camara_cinematica(void)
 		cz = 0.0f;
 	}
 
+	//Se coloca la camara: ojo, centro y vector hacia arriba (0, 1, 0)
 	gluLookAt(ex, ey, ez, cx, cy, cz, 0.0, 1.0, 0.0);
 }
 
@@ -1943,6 +1996,27 @@ void dibujar_overlay_cine(void)
 	char *linea = NULL;
 	int quien = 0;
 
+	//Fundido a negro al entrar y al salir de cada escena (0.6 s)
+	if (escena != NULL)
+	{
+		float alfa = 0.0f;
+
+		if (cin_t < 0.6f)
+			alfa = 1.0f - cin_t / 0.6f;
+		else if (cin_t > escena->dur - 0.6f)
+			alfa = 1.0f - (escena->dur - cin_t) / 0.6f;
+
+		if (alfa > 0.0f)
+		{
+			if (alfa > 1.0f) alfa = 1.0f;
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			glColor4f(0.0f, 0.0f, 0.0f, alfa);
+			cuadro(0.0f, 0.0f, ancho_ventana, alto_ventana);
+			glDisable(GL_BLEND);
+		}
+	}
+
 	//Barras negras arriba y abajo
 	glColor3f(0.0f, 0.0f, 0.0f);
 	cuadro(0.0f, 0.0f, ancho_ventana, 110.0f);
@@ -1981,6 +2055,7 @@ void dibujar_overlay_cine(void)
 		quien = escena->quien2;
 	}
 
+	//Se muestra el subtitulo con un color por personaje: verde la brujita, naranja el perro y blanco el narrador
 	if (linea != NULL)
 	{
 		if (quien == 1)
@@ -2013,11 +2088,15 @@ void dibujar_overlay_cine(void)
 //Se ejecuta cada 16 ms
 void timer(int valor)
 {
+	(void)valor;
+	//Los premios giran: ang_premio crece 3 grados por cuadro
 	ang_premio += 3.0f;
 	if (ang_premio >= 360.0f) ang_premio -= 360.0f;
 
+	//Se revisa si debe cambiar la expresion de la brujita
 	actualizar_expresion();
 
+	//Segun el estado de la pila se actualiza la partida o la cinematica (en pausa no se actualiza nada)
 	if (estado_juego() == ESTADO_JUGANDO)
 	{
 		actualizar_perro();
@@ -2026,12 +2105,14 @@ void timer(int valor)
 
 		if (invulnerable > 0) invulnerable--;
 
+		//Al llegar a la meta se apila el estado GANO
 		if (perro_x >= META)
 			apilar_estado(ESTADO_GANO);
 	}
 	else if (estado_juego() == ESTADO_CINEMATICA)
 		actualizar_cinematica();
 
+	//Se pide dibujar otro cuadro y se vuelve a programar el timer (glutTimerFunc solo se ejecuta una vez)
 	glutPostRedisplay();
 	glutTimerFunc(MS_CUADRO, timer, 0);
 }
@@ -2039,6 +2120,7 @@ void timer(int valor)
 //Flechas: cambiar de carril y saltar (solo mientras se juega)
 void specialKeys(int key, int x, int y)
 {
+	(void)x; (void)y;
 	if (estado_juego() != ESTADO_JUGANDO) return;
 
 	if (key == GLUT_KEY_RIGHT)
@@ -2049,8 +2131,11 @@ void specialKeys(int key, int x, int y)
 		saltar();
 }
 
+//Teclado normal: lo que hace cada tecla depende del estado actual (e),
+//por eso no se puede saltar en el menu ni lanzar pelotas en la pausa
 void normalKeys(unsigned char key, int x, int y)
 {
+	(void)x; (void)y;
 	int e = estado_juego();
 
 	switch (key)
@@ -2115,8 +2200,10 @@ void normalKeys(unsigned char key, int x, int y)
 	}
 }
 
+//Configuracion inicial de OpenGL: luces, texturas, rostro, nivel y estado inicial 
 void init(void)
 {
+	//Colores de las luces: ambiente, difusa y especular
 	GLfloat luz0_amb[] = {0.30f, 0.30f, 0.40f, 1.0f};
 	GLfloat luz0_dif[] = {0.45f, 0.50f, 0.70f, 1.0f};
 	GLfloat luz0_esp[] = {0.30f, 0.30f, 0.40f, 1.0f};
@@ -2127,6 +2214,7 @@ void init(void)
 
 	glClearColor(0.16f, 0.10f, 0.25f, 1.0f);   //cielo morado de atardecer
 
+	//Z-buffer para ocultar lo que esta atras, normales normalizadas (por los escalados) y sombreado suave
 	glEnable(GL_DEPTH_TEST);
 	glDepthFunc(GL_LESS);
 	glEnable(GL_NORMALIZE);
@@ -2148,6 +2236,7 @@ void init(void)
 	glLightf(GL_LIGHT1, GL_SPOT_CUTOFF, 30.0f);
 	glLightf(GL_LIGHT1, GL_SPOT_EXPONENT, 4.0f);
 
+	//Se generan las texturas procedurales (ancho x alto en pixeles)
 	cargar_text_piso(128, 128);
 	cargar_text_pasto(64, 64);
 	cargar_text_pelaje(32, 32);
@@ -2171,6 +2260,7 @@ void init(void)
 	actualizar_expresion();
 }
 
+//Programa principal: crea la ventana, registra los callbacks y entra al ciclo de eventos
 int main(int argc, char **argv)
 {
 	glutInit(&argc, argv);
@@ -2181,12 +2271,14 @@ int main(int argc, char **argv)
 
 	init();
 
+	//Callbacks: dibujo, cambio de tamano, teclado normal, teclas especiales y timer
 	glutDisplayFunc(display);
 	glutReshapeFunc(reshape);
 	glutKeyboardFunc(normalKeys);
 	glutSpecialFunc(specialKeys);
 	glutTimerFunc(MS_CUADRO, timer, 0);
 
+	//El ciclo de eventos de FreeGLUT nunca regresa (el programa termina con exit)
 	glutMainLoop();
 	return 0;
 }

@@ -1,3 +1,5 @@
 *.exe
 *.o
 build/juego
+src/juego
+src/juego7
